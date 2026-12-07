@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
+import { ArrowLeft, MessageCircle } from "lucide-react";
+import { WHATSAPP_NUMBER } from "./config";
 import { motion, useScroll, useSpring } from "framer-motion";
 
 import Navbar from "./components/Navbar";
@@ -9,6 +11,79 @@ import Hero from "./components/Hero";
 import { AboutSection, CTA, Experiences, FAQ, Featured, Reviews, TrustSection } from "./components/Sections";
 import { ContactPage, PropertiesPage, PropertyDetails, ContactSection } from "./pages/PublicPages";
 import { BookingList, Dashboard, ForgotPassword, Login, Profile, Register, Saved, Settings } from "./pages/AccountPages";
+
+
+function BackButton() {
+  const location = useLocation();
+
+  if (location.pathname === "/") return null;
+
+  function goBack() {
+    if (window.history.length > 1) {
+      window.history.back();
+    } else {
+      window.location.assign("/");
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-5 pt-5 md:px-8">
+      <button
+        type="button"
+        onClick={goBack}
+        className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-brand hover:text-brand dark:border-slate-700 dark:bg-[#14283b] dark:text-slate-200 dark:hover:text-blue-300"
+      >
+        <ArrowLeft size={17} />
+        Back
+      </button>
+    </div>
+  );
+}
+
+function WhatsAppButton() {
+  const location = useLocation();
+  const [show, setShow] = useState(location.pathname !== "/");
+
+  useEffect(() => {
+    if (location.pathname !== "/") {
+      setShow(true);
+      return;
+    }
+
+    const hero = document.querySelector("#home-hero");
+    if (!hero) {
+      setShow(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      ([entry]) => setShow(!entry.isIntersecting),
+      { threshold: 0.08 }
+    );
+
+    observer.observe(hero);
+    return () => observer.disconnect();
+  }, [location.pathname]);
+
+  if (!show) return null;
+
+  const message = encodeURIComponent(
+    "Hello Zara Homes, I have an enquiry about your properties."
+  );
+
+  return (
+    <a
+      href={`https://wa.me/${WHATSAPP_NUMBER}?text=${message}`}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="Chat with Zara Homes on WhatsApp"
+      className="fixed bottom-6 right-5 z-50 flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-3 text-sm font-bold text-white shadow-xl transition hover:-translate-y-1 hover:bg-[#1ebe5d] sm:bottom-8 sm:right-8"
+    >
+      <MessageCircle size={21} />
+      <span>WhatsApp us</span>
+    </a>
+  );
+}
 
 function ProgressBar() {
   const { scrollYProgress } = useScroll();
@@ -59,15 +134,15 @@ function HomePage() {
 }
 
 function ProtectedRoute({ children }) {
-  return localStorage.getItem("stayhaven-user") ? children : <Navigate to="/login" replace />;
+  return localStorage.getItem("access") ? children : <Navigate to="/login" replace />;
 }
 
 export default function App() {
-  const [theme, setTheme] = useState(() => localStorage.getItem("stayhaven-theme") || "light");
+  const [theme, setTheme] = useState(() => localStorage.getItem("zara-homes-theme") || "light");
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", theme === "dark");
-    localStorage.setItem("stayhaven-theme", theme);
+    localStorage.setItem("zara-homes-theme", theme);
   }, [theme]);
 
   const toggleTheme = () => setTheme((current) => current === "light" ? "dark" : "light");
@@ -77,6 +152,8 @@ export default function App() {
     <>
       <ScrollToTop />
       <ProgressBar />
+      <BackButton />
+      <WhatsAppButton />
       <Toaster position="top-right" richColors theme={theme} />
       <Routes>
         <Route path="/" element={publicPage(<HomePage />)} />

@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useNavigate, useLocation } from "react-router-dom";
 
 import {
   ArrowLeft,
@@ -17,6 +17,7 @@ import {
 
 import { toast } from "sonner";
 import { properties } from "../data";
+import { savePendingBooking, saveBookingDraft } from "../bookingStorage";
 
 import {
   Heading,
@@ -47,9 +48,9 @@ export function PropertiesPage() {
       <div className="mx-auto max-w-7xl">
 
         <Heading
-          eyebrow="EXPLORE STAYHAVEN"
+          eyebrow="EXPLORE ZARA HOMES"
           title="Find your kind of getaway"
-          copy="Browse our collection of houses and lodges, and find a place that feels right for your next stay."
+          copy="Explore houses and lodges for different budgets, with selected stays starting from KES 3,500 per night."
         />
 
         <div className="mb-8 flex flex-col gap-3 rounded-2xl bg-white p-4 dark:bg-[#14283b] sm:flex-row">
@@ -70,12 +71,7 @@ export function PropertiesPage() {
             <option value="high">Price: high to low</option>
           </select>
         </div>
-
-        <p className="mb-5 text-sm text-slate-500">
-          {list.length} properties found
-        </p>
-
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+<div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {list.map((p) => (
             <PropertyCard
               key={p.id}
@@ -95,29 +91,81 @@ export function PropertiesPage() {
   );
 }
 
-
 export function PropertyDetails() {
   const { id } = useParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [activeImage, setActiveImage] = useState(0);
+  const [checkIn, setCheckIn] = useState(location.state?.booking?.checkIn || "");
+  const [checkOut, setCheckOut] = useState(location.state?.booking?.checkOut || "");
+  const [guests, setGuests] = useState(location.state?.booking?.guests || 1);
 
-  const p = properties.find(
-    (x) => x.id === Number(id)
-  );
+  const p = properties.find((property) => property.id === Number(id));
+  const images = p?.images?.length ? p.images : [p?.image].filter(Boolean);
+  const isSignedIn = Boolean(localStorage.getItem("access"));
 
   if (!p) {
     return (
-      <div className="p-24 text-center">
+      <div className="p-24 text-center dark:bg-[#0d1926] dark:text-white">
         Property not found{" "}
-        <Link to="/properties">
-          Browse stays
-        </Link>
+        <Link to="/properties" className="text-brand">Browse stays</Link>
       </div>
     );
+  }
+
+  function continueBooking(event) {
+    event.preventDefault();
+
+    if (!checkIn || !checkOut || checkOut <= checkIn) {
+      toast.error("Choose a valid check-in and check-out date.");
+      return;
+    }
+
+    const bookingIntent = {
+      propertyId: p.id,
+      checkIn,
+      checkOut,
+      guests: Number(guests),
+    };
+
+    if (!isSignedIn) {
+      savePendingBooking(bookingIntent);
+      navigate("/login", {
+        state: {
+          next: `/properties/${p.id}`,
+          booking: bookingIntent,
+        },
+      });
+      return;
+    }
+
+    const nights = Math.round(
+      (new Date(`${checkOut}T00:00:00`) - new Date(`${checkIn}T00:00:00`)) / 86400000
+    );
+
+    saveBookingDraft({
+      ref: `ZH-${Date.now()}`,
+      propertyId: p.id,
+      property: p.name,
+      location: p.location,
+      image: p.image,
+      checkIn,
+      checkOut,
+      guests: Number(guests),
+      nights,
+      amount: p.price * nights,
+      status: "Request saved",
+      paymentStatus: "Not started",
+      createdAt: new Date().toISOString(),
+    });
+
+    toast.success("Your booking request has been saved.");
+    navigate("/dashboard/bookings");
   }
 
   return (
     <div className="bg-[#f7f9fc] px-5 py-12 dark:bg-[#0d1926]">
       <div className="mx-auto max-w-6xl">
-
         <Link
           to="/properties"
           className="mb-7 inline-flex items-center gap-2 text-sm font-semibold text-brand dark:text-blue-300"
@@ -126,17 +174,64 @@ export function PropertyDetails() {
           All stays
         </Link>
 
-        {room.images?.map((image) => (
-    <img
-        key={image.id}
-        src={image.image}
-        alt={image.caption || room.name}
-        className="w-40 h-40 object-cover rounded-lg"
-    />
-))}
+        <div className="grid gap-3 lg:grid-cols-[1.6fr_1fr]">
+          <div className="overflow-hidden rounded-2xl bg-slate-100 dark:bg-slate-800">
+            <div className="relative">
+              <img
+                src={images[activeImage]}
+                alt={`${p.name} property view`}
+                className="h-[340px] w-full object-cover sm:h-[470px]"
+              />
+              {images.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((current) => (current - 1 + images.length) % images.length)}
+                    aria-label="Previous property image"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 rounded-full bg-black/55 p-3 text-white transition hover:bg-black/75"
+                  >
+                    <ArrowLeft size={19} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveImage((current) => (current + 1) % images.length)}
+                    aria-label="Next property image"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-black/55 p-3 text-white transition hover:bg-black/75"
+                  >
+                    <ArrowLeft size={19} className="rotate-180" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-2">
+            {images.map((image, index) => (
+              <button
+                key={`${p.id}-${index}`}
+                type="button"
+                onClick={() => setActiveImage(index)}
+                className={`relative overflow-hidden rounded-xl ${
+                  activeImage === index ? "ring-2 ring-brand ring-offset-2 dark:ring-offset-[#0d1926]" : ""
+                }`}
+                aria-label={`View photo ${index + 1}`}
+              >
+                <img
+                  src={image}
+                  alt={`${p.name} view ${index + 1}`}
+                  className="h-[165px] w-full object-cover sm:h-[228px]"
+                />
+                {activeImage === index && (
+                  <span className="absolute bottom-2 left-2 rounded-full bg-slate-950/70 px-2 py-1 text-[10px] font-semibold text-white">
+                    Selected
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="mt-8 grid gap-10 md:grid-cols-[1fr_340px]">
-
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-brand-mid">
               {p.tag}
@@ -152,84 +247,94 @@ export function PropertyDetails() {
             </p>
 
             <div className="mt-6 flex flex-wrap gap-5 text-sm text-slate-600 dark:text-slate-300">
-              <span className="flex gap-2">
-                <Users size={17} />
-                {p.guests} guests
-              </span>
-
-              <span className="flex gap-2">
-                <BedDouble size={17} />
-                {p.beds} bedrooms
-              </span>
-
-              <span className="flex gap-2">
-                <Bath size={17} />
-                {p.baths} bathrooms
-              </span>
+              <span className="flex gap-2"><Users size={17} />{p.guests} guests</span>
+              <span className="flex gap-2"><BedDouble size={17} />{p.beds} bedrooms</span>
+              <span className="flex gap-2"><Bath size={17} />{p.baths} bathrooms</span>
             </div>
 
-            <h2 className="mt-9 text-xl font-bold dark:text-white">
-              About this stay
-            </h2>
+            <h2 className="mt-9 text-xl font-bold dark:text-white">About this stay</h2>
+            <p className="mt-3 leading-7 text-slate-600 dark:text-slate-400">{p.description}</p>
 
-            <p className="mt-3 leading-7 text-slate-600 dark:text-slate-400">
-              {p.description}
-            </p>
-
-            <h2 className="mt-8 text-xl font-bold dark:text-white">
-              What this place offers
-            </h2>
-
+            <h2 className="mt-8 text-xl font-bold dark:text-white">What this place offers</h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {p.amenities.map((a) => (
-                <p
-                  key={a}
-                  className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"
-                >
-                  <Check
-                    size={17}
-                    className="text-brand"
-                  />
-                  {a}
+              {p.amenities.map((amenity) => (
+                <p key={amenity} className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+                  <Check size={17} className="text-brand" />
+                  {amenity}
                 </p>
               ))}
             </div>
           </div>
 
           <aside className="h-fit rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-[#14283b]">
-            <p className="text-sm text-slate-500">
-              Starting from
-            </p>
-
+            <p className="text-sm text-slate-500">Starting from</p>
             <p className="mt-1 font-heading text-2xl font-extrabold text-brand dark:text-blue-300">
               KES {p.price.toLocaleString()}
-              <span className="text-sm font-normal text-slate-500">
-                {" "}/ night
-              </span>
+              <span className="text-sm font-normal text-slate-500"> / night</span>
             </p>
 
-            <div className="mt-5 rounded-xl bg-brand-soft p-4 text-sm text-brand dark:bg-slate-800 dark:text-blue-200">
-              <ShieldCheck
-                size={18}
-                className="mb-2"
-              />
-              Sign in or create an account to continue with your booking.
-            </div>
+            <form onSubmit={continueBooking} className="mt-5 space-y-4">
+              <label className="block text-sm font-semibold dark:text-white">
+                Check-in
+                <input
+                  required
+                  type="date"
+                  min={new Date().toISOString().split("T")[0]}
+                  value={checkIn}
+                  onChange={(event) => setCheckIn(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-3 text-sm dark:border-slate-700"
+                />
+              </label>
 
-            <Link
-              to="/login"
-              className="mt-5 block rounded-full bg-brand py-3 text-center text-sm font-bold text-white"
-            >
-              Book this stay
-            </Link>
+              <label className="block text-sm font-semibold dark:text-white">
+                Check-out
+                <input
+                  required
+                  type="date"
+                  min={checkIn || new Date().toISOString().split("T")[0]}
+                  value={checkOut}
+                  onChange={(event) => setCheckOut(event.target.value)}
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-3 text-sm dark:border-slate-700"
+                />
+              </label>
+
+              <label className="block text-sm font-semibold dark:text-white">
+                Guests
+                <select
+                  value={guests}
+                  onChange={(event) => setGuests(Number(event.target.value))}
+                  className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-3 text-sm dark:border-slate-700"
+                >
+                  {Array.from({ length: p.guests }, (_, index) => index + 1).map((count) => (
+                    <option key={count} value={count}>{count} {count === 1 ? "guest" : "guests"}</option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="rounded-xl bg-brand-soft p-4 text-sm text-brand dark:bg-slate-800 dark:text-blue-200">
+                <ShieldCheck size={18} className="mb-2" />
+                {isSignedIn
+                  ? "You are signed in. Continue to prepare your reservation."
+                  : "Sign in or create an account before continuing with your booking."}
+              </div>
+
+              <button
+                type="submit"
+                className="w-full rounded-full bg-brand py-3 text-center text-sm font-bold text-white transition hover:bg-brand-mid"
+              >
+                {isSignedIn ? "Continue booking" : "Sign in to book"}
+              </button>
+            </form>
+
+            <p className="mt-3 text-xs leading-5 text-slate-500">
+              Payment status will appear in your account after the booking and payment services are connected to the backend.
+            </p>
           </aside>
-
         </div>
       </div>
     </div>
   );
 }
-
 
 export function ContactPage() {
   const contactDetails = [
@@ -241,7 +346,7 @@ export function ContactPage() {
     {
       icon: Phone,
       title: "Call us",
-      content: "+254 700 000 000",
+      content: "+254 743 651 359",
     },
     {
       icon: Mail,
@@ -370,7 +475,7 @@ export function ContactSection() {
 
           <div className="mt-8 space-y-5">
             <a
-              href="tel:+254700000000"
+              href="tel:+254743651359"
               className="flex items-center gap-4"
             >
               <span className="flex size-12 items-center justify-center rounded-xl bg-white text-brand shadow-sm dark:bg-slate-800 dark:text-blue-300">
@@ -383,7 +488,7 @@ export function ContactSection() {
                 </p>
 
                 <p className="mt-1 font-semibold text-ink dark:text-white">
-                  +254 700 000 000
+                  +254 743 651 359
                 </p>
               </div>
             </a>
@@ -505,6 +610,3 @@ export function ContactSection() {
     </section>
   );
 }
-
-
-

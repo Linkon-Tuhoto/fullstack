@@ -1,5 +1,6 @@
 
 import { useEffect, useState } from 'react';
+import { CONTACT_PHONE, WHATSAPP_NUMBER } from '../config';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   House,
@@ -27,28 +28,10 @@ const sectionIds = links.map((link) => link.section);
 
 export default function Navbar({ theme, toggleTheme }) {
   const [open, setOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
 
   const location = useLocation();
   const navigate = useNavigate();
-
-  // Detect page scrolling
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 24);
-    };
-
-    window.addEventListener('scroll', handleScroll, {
-      passive: true,
-    });
-
-    handleScroll();
-
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, []);
 
   // Lock body scrolling when mobile menu is open
   useEffect(() => {
@@ -176,42 +159,8 @@ export default function Navbar({ theme, toggleTheme }) {
 
   return (
     <>
-      {/* Top Contact Bar */}
-      <div className="hidden bg-[#102d49] text-white md:block">
-        <div className="mx-auto flex max-w-7xl justify-between px-6 py-2 text-xs">
-          <span className="flex items-center gap-2">
-            <MapPin size={14} />
-            Kenya · Handpicked stays
-          </span>
-
-          <div className="flex gap-6">
-            <a
-              href="tel:+254700000000"
-              className="flex items-center gap-2"
-            >
-              <Phone size={13} />
-              +254 700 000 000
-            </a>
-
-            <a
-              href="mailto:hello@zarahomes.co.ke"
-              className="flex items-center gap-2"
-            >
-              <Mail size={13} />
-              hello@zarahomes.co.ke
-            </a>
-          </div>
-        </div>
-      </div>
-
       {/* Main Navbar */}
-      <header
-        className={`fixed z-40 w-full transition-all duration-300 ${
-          scrolled
-            ? 'top-0 bg-white/95 shadow-sm backdrop-blur-xl dark:bg-[#101e2c]/95'
-            : 'top-0 bg-white/95 dark:bg-[#101e2c]/95 md:top-[33px] md:bg-white/10 md:shadow-none md:backdrop-blur-sm'
-        }`}
-      >
+      <header className="sticky top-0 z-40 w-full border-b border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-[#101e2c]">
         <div className="mx-auto flex h-[76px] max-w-7xl items-center justify-between px-5 md:px-6">
           {/* Logo */}
           <Link
@@ -224,11 +173,7 @@ export default function Navbar({ theme, toggleTheme }) {
             </span>
 
             <span
-              className={`font-heading text-xl font-extrabold ${
-                scrolled
-                  ? 'text-slate-900 dark:text-white'
-                  : 'text-slate-900 md:text-white dark:text-white'
-              }`}
+              className="font-heading text-xl font-extrabold text-slate-900 dark:text-white"
             >
               Zara Homes
             </span>
@@ -328,7 +273,7 @@ export default function Navbar({ theme, toggleTheme }) {
       >
         <div className="mb-5 border-b border-slate-200 pb-4 dark:border-slate-700">
           <p className="text-xs font-bold uppercase tracking-[.2em] text-brand-mid dark:text-blue-300">
-            Explore Stayhaven
+            Explore Zara Homes
           </p>
 
           <p className="mt-1 text-sm text-slate-500">
@@ -384,19 +329,16 @@ export default function Navbar({ theme, toggleTheme }) {
         <div className="mt-6 flex flex-wrap gap-4 text-xs text-slate-500">
           <span className="flex items-center gap-1">
             <Phone size={13} />
-            +254 700 000 000
+            {CONTACT_PHONE}
           </span>
 
           <span className="flex items-center gap-1">
             <Mail size={13} />
-            hello@stayhaven.co.ke
+            hello@zarahomes.co.ke
           </span>
         </div>
       </div>
 
-      {/* Navbar Spacing */}
-      <div className="h-[76px] md:hidden" />
-      <div className="hidden h-[76px] md:block" />
     </>
   );
 }
