@@ -168,7 +168,7 @@ def payment_callback(request):
             phone = next(item["Value"] for item in metadata if item["Name"] == "PhoneNumber")
 
             # Save transaction to the database
-            Transaction.objects.create(
+            Payment.objects.create(
                 amount=amount, 
                 checkout_id=checkout_id, 
                 mpesa_code=mpesa_code, 

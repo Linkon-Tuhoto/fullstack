@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 import { toast } from "sonner";
-import { properties } from "../data";
+import { properties, slides } from "../data";
 
 import {
   Heading,
@@ -126,7 +126,7 @@ export function PropertyDetails() {
           All stays
         </Link>
 
-        {room.images?.map((image) => (
+        {slides.images?.map((image) => (
     <img
         key={image.id}
         src={image.image}

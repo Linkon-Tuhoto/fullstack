@@ -5,6 +5,9 @@ from datetime import datetime
 import requests
 from django.conf import settings
 
+from django.core.cache import cache
+from django.utils import timezone
+
 BASE = (
     "https://sandbox.safaricom.co.ke"
     if settings.MPESA_ENV == "sandbox"

@@ -27,7 +27,7 @@ urlpatterns = [
     path('',include("Room_booking.urls")),
     #path('',include("payments.urls")),
 
-    path('services/', include('payments.urls')),
+    path('api/payments/', include('payments.urls')),
     path('', include('Room_booking.urls')),
     path('api-auth/', include('rest_framework.urls')),
 
