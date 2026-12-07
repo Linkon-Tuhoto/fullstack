@@ -1,21 +1,52 @@
 import { api } from "./api";
 
-// LOGIN
-export async function login(username, password) {
-  const { data } = await api.post("/token/", { username, password });
-  localStorage.setItem("access", data.access);
-  localStorage.setItem("refresh", data.refresh);
+function saveSession(data) {
+  if (data.token) {
+    localStorage.setItem("access", data.token);
+  }
+
+  if (data.user) {
+    localStorage.setItem("zara-homes-user", JSON.stringify(data.user));
+  }
+
   return data;
+}
+
+export async function login(username, password) {
+  const { data } = await api.post("/login/", { username, password });
+  return saveSession(data);
+}
+
+export async function register({ username, email, password, full_name }) {
+  const { data } = await api.post("/register/", {
+    username,
+    email,
+    password,
+    full_name,
+  });
+
+  return saveSession(data);
 }
 
 export function logout() {
   localStorage.removeItem("access");
-  localStorage.removeItem("refresh");
+  localStorage.removeItem("zara-homes-user");
 }
 
-// PRODUCTS
-export const getProducts = () => api.get("/products/").then((r) => r.data);
-export const getProduct = (id) => api.get(`/products/${id}/`).then((r) => r.data);
-export const createProduct = (payload) => api.post("/products/", payload).then((r) => r.data);
-export const updateProduct = (id, payload) => api.patch(`/products/${id}/`, payload).then((r) => r.data);
-export const deleteProduct = (id) => api.delete(`/products/${id}/`);
+export function getCurrentUser() {
+  try {
+    return JSON.parse(localStorage.getItem("zara-homes-user") || "null");
+  } catch {
+    return null;
+  }
+}
+
+export async function getProperties() {
+  const { data } = await api.get("/rooms/");
+  return data;
+}
+
+export async function getOccupiedDates() {
+  const { data } = await api.get("/occupied-dates/");
+  return data;
+}

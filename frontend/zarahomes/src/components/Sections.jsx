@@ -59,7 +59,7 @@ export function PropertyCard({ p }) {
     >
       <div className="relative overflow-hidden">
         <img
-          src={p.image}
+          src={p.images?.[0] || p.image}
           alt={p.name}
           loading="lazy"
           className="h-56 w-full object-cover transition duration-700 group-hover:scale-105"
@@ -68,8 +68,7 @@ export function PropertyCard({ p }) {
         <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-bold text-brand">
           {p.tag}
         </span>
-
-        <button
+<button
           aria-label={`Save ${p.name}`}
           className="absolute right-4 top-4 rounded-full bg-white/90 p-2 text-slate-600 hover:text-rose-500"
         >
