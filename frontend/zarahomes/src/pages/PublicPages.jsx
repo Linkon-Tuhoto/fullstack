@@ -175,9 +175,9 @@ export function PropertyDetails() {
 
         {room.images?.map((image) => (
     <img
-        key={image.id}
-        src={image.image}
-        alt={image.caption || room.name}
+        key={`${p.id}-${index}`}
+        src={image}
+        alt={`${p.name} photo ${index + 1}`}
         className="w-40 h-40 object-cover rounded-lg"
     />
 ))}
