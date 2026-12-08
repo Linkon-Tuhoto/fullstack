@@ -3,6 +3,8 @@ node_modules/
 myenv/
 __pycache__/
 .env
+.env.*
+!.env.example
 dist/
 *.sqlite3
 
@@ -41,5 +43,3 @@ google-services.json
 
 # Android Profiling
 *.hprof
-.env
->>>>>>> b34f51e274439ac05f38b383fdb7caee9e5f09fd
