@@ -36,6 +36,7 @@ ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
     "acre-video-vast-baptist.trycloudflare.com",
+    "https://fullstackzarahomes.netlify.app/"
 ]
 
 render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
@@ -58,6 +59,7 @@ ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
     "acre-video-vast-baptist.trycloudflare.com",
+    "https://fullstackzarahomes.netlify.app/"
 ]
 
 
@@ -65,6 +67,7 @@ ALLOWED_HOSTS = [
 CSRF_TRUSTED_ORIGINS = os.getenv(
     "CSRF_TRUSTED_ORIGINS",
     "https://*.trycloudflare.com http://localhost:5173 http://127.0.0.1:5173",
+    "https://fullstackzarahomes.netlify.app/"
 ).split()
 
 # Application definition
