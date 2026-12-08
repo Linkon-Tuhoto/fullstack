@@ -10,6 +10,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse, HttpResponseBadRequest
 from .models import Payment
 from decimal import Decimal, InvalidOperation
+from django.views.decorators.http import require_GET
 
 
 from dotenv import load_dotenv
@@ -186,9 +187,18 @@ def stk_status_view(request):
 import json, logging
 from django.db import transaction
 from django.http import JsonResponse, HttpResponseBadRequest
-from django.views.decorators.csrf import csrf_exempt
 
 logger = logging.getLogger(__name__)
+
+@require_GET
+def payment_status(request, checkout_id):
+    payment = Payment.objects.filter(
+        checkout_request_id=checkout_id
+    ).values("status").first()
+    if payment is None:
+        return JsonResponse({"error": "Payment not found"}, status=404)
+    return JsonResponse(payment)
+
 
 @csrf_exempt
 def payment_callback(request):
