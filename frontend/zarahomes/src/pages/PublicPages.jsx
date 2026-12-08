@@ -17,12 +17,23 @@ import {
 
 import { toast } from "sonner";
 import { properties } from "../data";
+import { CONTACT_PHONE, WHATSAPP_NUMBER } from "../config";
 
 import {
   Heading,
   PropertyCard,
 } from "../components/Sections";
 
+
+const PENDING_BOOKING_KEY = "zara-homes-pending-booking";
+
+function readPendingBooking() {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_BOOKING_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
 
 export function PropertiesPage() {
   const [q, setQ] = useState("");
@@ -90,17 +101,35 @@ export function PropertiesPage() {
   );
 }
 
+
 export function PropertyDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const [activeImage, setActiveImage] = useState(0);
-  const [checkIn, setCheckIn] = useState(location.state?.booking?.checkIn || "");
-  const [checkOut, setCheckOut] = useState(location.state?.booking?.checkOut || "");
-  const [guests, setGuests] = useState(location.state?.booking?.guests || 1);
+  const savedBooking = readPendingBooking();
+  const editBookingRef = new URLSearchParams(location.search).get("editBooking");
+  const savedRequests = JSON.parse(localStorage.getItem("zara-homes-booking-requests") || "[]");
+  const bookingBeingEdited = editBookingRef
+    ? savedRequests.find((booking) => booking.ref === editBookingRef)
+    : null;
+  const initialBooking =
+    location.state?.booking ||
+    bookingBeingEdited ||
+    (savedBooking?.propertyId === Number(id) ? savedBooking : null);
+
+  const [checkIn, setCheckIn] = useState(initialBooking?.checkIn || "");
+  const [checkOut, setCheckOut] = useState(initialBooking?.checkOut || "");
+  const [guests, setGuests] = useState(initialBooking?.guests || 1);
 
   const p = properties.find((property) => property.id === Number(id));
-  const images = p?.images?.length ? p.images : [p?.image].filter(Boolean);
+  const images = p?.images?.length
+    ? p.images
+        .map((image) =>
+          typeof image === "string" ? image : image?.image || image?.url
+        )
+        .filter(Boolean)
+    : [p?.image].filter(Boolean);
   const isSignedIn = Boolean(localStorage.getItem("access"));
 
   if (!p) {
@@ -120,46 +149,82 @@ export function PropertyDetails() {
       return;
     }
 
-    const bookingIntent = {
+    const bookingDraft = {
       propertyId: p.id,
+      propertyName: p.name,
+      location: p.location,
+      image: p.image,
       checkIn,
       checkOut,
-      guests: Number(guests),
+      guests,
+      savedAt: new Date().toISOString(),
     };
 
+    // Keep the selected dates and guests if the visitor must authenticate.
+    localStorage.setItem(PENDING_BOOKING_KEY, JSON.stringify(bookingDraft));
+
     if (!isSignedIn) {
-      savePendingBooking(bookingIntent);
       navigate("/login", {
         state: {
           next: `/properties/${p.id}`,
-          booking: bookingIntent,
+          booking: { checkIn, checkOut, guests },
         },
       });
       return;
     }
 
-    const nights = Math.round(
-      (new Date(`${checkOut}T00:00:00`) - new Date(`${checkIn}T00:00:00`)) / 86400000
+    const nights = Math.max(
+      1,
+      Math.round(
+        (new Date(`${checkOut}T00:00:00`) - new Date(`${checkIn}T00:00:00`)) /
+          (1000 * 60 * 60 * 24)
+      )
     );
 
-    saveBookingDraft({
-      ref: `ZH-${Date.now()}`,
+    const currentUser = JSON.parse(
+      localStorage.getItem("zara-homes-user") || "null"
+    );
+    const userKey = String(
+      currentUser?.id || currentUser?.username || currentUser?.email || "guest"
+    );
+
+    const existingRequests = JSON.parse(
+      localStorage.getItem("zara-homes-booking-requests") || "[]"
+    );
+    const previousRequest = editBookingRef
+      ? existingRequests.find((item) => item.ref === editBookingRef)
+      : null;
+    const request = {
+      ...(previousRequest || {}),
+      ref: previousRequest?.ref || `ZH-${Date.now()}`,
+      userKey,
       propertyId: p.id,
       property: p.name,
       location: p.location,
       image: p.image,
       checkIn,
       checkOut,
-      guests: Number(guests),
-      nights,
+      dates: `${new Date(`${checkIn}T00:00:00`).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })} – ${new Date(`${checkOut}T00:00:00`).toLocaleDateString("en-KE", { day: "2-digit", month: "short", year: "numeric" })}`,
+      guests,
+      status: previousRequest?.status || "Request saved",
+      paymentStatus: previousRequest?.paymentStatus || "Not started",
       amount: p.price * nights,
-      status: "Request saved",
-      paymentStatus: "Not started",
-      createdAt: new Date().toISOString(),
-    });
+      createdAt: previousRequest?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
 
-    toast.success("Your booking request has been saved.");
-    navigate("/dashboard/bookings");
+    const nextRequests = previousRequest
+      ? existingRequests.map((item) => item.ref === editBookingRef ? request : item)
+      : [request, ...existingRequests];
+
+    localStorage.setItem(
+      "zara-homes-booking-requests",
+      JSON.stringify(nextRequests)
+    );
+    localStorage.removeItem(PENDING_BOOKING_KEY);
+
+    toast.success(previousRequest ? "Your booking has been updated." : "Your booking request has been saved on this device.");
+    navigate("/dashboard/bookings", { replace: true });
   }
 
   return (
@@ -173,14 +238,74 @@ export function PropertyDetails() {
           All stays
         </Link>
 
-        {room.images?.map((image) => (
-    <img
-        key={image.id}
-        src={image.image}
-        alt={image.caption || room.name}
-        className="w-40 h-40 object-cover rounded-lg"
-    />
-))}
+        <section aria-label={`${p.name} photo gallery`} className="w-full">
+          <div className="grid grid-cols-2 gap-2 overflow-hidden rounded-2xl md:grid-cols-4 md:gap-3">
+            <div
+              className="group relative col-span-2 row-span-2 h-[260px] overflow-hidden bg-slate-200 sm:h-[340px] md:h-[440px]"
+              aria-label="Selected property photo"
+            >
+              <img
+                src={images[activeImage]}
+                alt={`${p.name} main view`}
+                className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+              />
+              <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-3 py-1.5 text-xs font-semibold text-white">
+                Photo {activeImage + 1} of {images.length}
+              </span>
+            </div>
+
+            {images
+              .map((image, index) => ({ image, index }))
+              .filter(({ index }) => index !== activeImage)
+              .slice(0, 3)
+              .map(({ image, index }, tileIndex) => (
+                <button
+                  key={`${p.id}-gallery-${index}`}
+                  type="button"
+                  onClick={() => setActiveImage(index)}
+                  className={`group relative h-[126px] overflow-hidden bg-slate-200 text-left sm:h-[165px] md:h-[214px]`}
+                  aria-label={`View property photo ${index + 1}`}
+                >
+                  <img
+                    src={image}
+                    alt={`${p.name} view ${index + 1}`}
+                    className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
+                  />
+                  {tileIndex === 2 && images.length > 4 && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/55 text-sm font-semibold text-white">
+                      +{images.length - 4} more photos
+                    </span>
+                  )}
+                </button>
+              ))}
+          </div>
+
+          {images.length > 1 && (
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Select a photo to view it in the main gallery.
+              </p>
+              <div className="flex shrink-0 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveImage((current) => (current - 1 + images.length) % images.length)}
+                  className="rounded-full border border-slate-200 bg-white p-2 text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-[#14283b] dark:text-white"
+                  aria-label="Previous property photo"
+                >
+                  <ArrowLeft size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveImage((current) => (current + 1) % images.length)}
+                  className="rounded-full border border-slate-200 bg-white p-2 text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-[#14283b] dark:text-white"
+                  aria-label="Next property photo"
+                >
+                  <ArrowLeft size={17} className="rotate-180" />
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
 
         <div className="mt-8 grid gap-10 md:grid-cols-[1fr_340px]">
           <div>
@@ -208,7 +333,7 @@ export function PropertyDetails() {
 
             <h2 className="mt-8 text-xl font-bold dark:text-white">What this place offers</h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              {p.amenities.map((amenity) => (
+              {(p.amenities || []).map((amenity) => (
                 <p key={amenity} className="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
                   <Check size={17} className="text-brand" />
                   {amenity}
@@ -297,7 +422,7 @@ export function ContactPage() {
     {
       icon: Phone,
       title: "Call us",
-      content: "+254 743 651 359",
+      content: CONTACT_PHONE,
     },
     {
       icon: Mail,
@@ -426,7 +551,7 @@ export function ContactSection() {
 
           <div className="mt-8 space-y-5">
             <a
-              href="tel:+254743651359"
+              href={`tel:+${WHATSAPP_NUMBER}`}
               className="flex items-center gap-4"
             >
               <span className="flex size-12 items-center justify-center rounded-xl bg-white text-brand shadow-sm dark:bg-slate-800 dark:text-blue-300">

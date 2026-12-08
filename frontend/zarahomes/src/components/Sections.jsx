@@ -103,7 +103,7 @@ export function PropertyCard({ p }) {
           </p>
 
           <Link
-            to={`/properties/${p.id}`}
+            to={`/properties/${p.id}${new URLSearchParams(window.location.search).get("editBooking") ? `?editBooking=${encodeURIComponent(new URLSearchParams(window.location.search).get("editBooking"))}` : ""}`}
             className="text-sm font-bold text-brand dark:text-blue-300"
           >
             View details →
