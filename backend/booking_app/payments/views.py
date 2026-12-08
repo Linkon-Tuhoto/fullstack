@@ -149,37 +149,79 @@ def stk_status_view(request):
 
         return JsonResponse({"error": "Invalid request method"}, status=405)
 
-@csrf_exempt  # To allow POST requests from external sources like M-Pesa
+# @csrf_exempt  # To allow POST requests from external sources like M-Pesa
+# def payment_callback(request):
+#     if request.method != "POST":
+#         return HttpResponseBadRequest("Only POST requests are allowed")
+
+#     try:
+#         callback_data = json.loads(request.body)  # Parse the request body
+#         result_code = callback_data["Body"]["stkCallback"]["ResultCode"]
+
+#         if result_code == 0:
+#             # Successful transaction
+#             checkout_id = callback_data["Body"]["stkCallback"]["CheckoutRequestID"]
+#             metadata = callback_data["Body"]["stkCallback"]["CallbackMetadata"]["Item"]
+
+#             amount = next(item["Value"] for item in metadata if item["Name"] == "Amount")
+#             mpesa_code = next(item["Value"] for item in metadata if item["Name"] == "MpesaReceiptNumber")
+#             phone = next(item["Value"] for item in metadata if item["Name"] == "PhoneNumber")
+
+#             # Save transaction to the database
+#             Payment.objects.create(
+#                 amount=amount, 
+#                 checkout_id=checkout_id, 
+#                 mpesa_code=mpesa_code, 
+#                 phone_number=phone, 
+#                 status="Success"
+#             )
+#             return JsonResponse({"ResultCode": 0, "ResultDesc": "Payment successful"})
+
+#         #Payment failed
+#         return JsonResponse({"ResultCode": result_code, "ResultDesc": "Payment failed"})
+
+#     except (json.JSONDecodeError, KeyError) as e:
+#         return HttpResponseBadRequest(f"Invalid request data: {str(e)}")
+
+import json, logging
+from django.db import transaction
+from django.http import JsonResponse, HttpResponseBadRequest
+from django.views.decorators.csrf import csrf_exempt
+
+logger = logging.getLogger(__name__)
+
+@csrf_exempt
 def payment_callback(request):
     if request.method != "POST":
         return HttpResponseBadRequest("Only POST requests are allowed")
 
+    logger.info("MPESA CALLBACK: %s", request.body)
+
     try:
-        callback_data = json.loads(request.body)  # Parse the request body
-        result_code = callback_data["Body"]["stkCallback"]["ResultCode"]
+        cb = json.loads(request.body)["Body"]["stkCallback"]
+        checkout_id = cb["CheckoutRequestID"]
+        result_code = cb["ResultCode"]
+    except (json.JSONDecodeError, KeyError) as e:
+        return HttpResponseBadRequest(f"Invalid request data: {e}")
+
+    with transaction.atomic():
+        payment = Payment.objects.select_for_update().filter(checkout_id=checkout_id).first()
+        if payment is None:
+            logger.warning("Unknown CheckoutRequestID %s", checkout_id)
+            return JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
 
         if result_code == 0:
-            # Successful transaction
-            checkout_id = callback_data["Body"]["stkCallback"]["CheckoutRequestID"]
-            metadata = callback_data["Body"]["stkCallback"]["CallbackMetadata"]["Item"]
+            items = {i["Name"]: i.get("Value") for i in cb["CallbackMetadata"]["Item"]}
+            payment.amount = items.get("Amount")
+            payment.mpesa_code = items.get("MpesaReceiptNumber")
+            payment.phone_number = items.get("PhoneNumber")
+            payment.status = "Success"
+            payment.booking.payment_status = "paid"
+        else:
+            payment.status = "Failed"
+            payment.booking.payment_status = "failed"
 
-            amount = next(item["Value"] for item in metadata if item["Name"] == "Amount")
-            mpesa_code = next(item["Value"] for item in metadata if item["Name"] == "MpesaReceiptNumber")
-            phone = next(item["Value"] for item in metadata if item["Name"] == "PhoneNumber")
+        payment.booking.save()
+        payment.save()
 
-            # Save transaction to the database
-            Payment.objects.create(
-                amount=amount, 
-                checkout_id=checkout_id, 
-                mpesa_code=mpesa_code, 
-                phone_number=phone, 
-                status="Success"
-            )
-            return JsonResponse({"ResultCode": 0, "ResultDesc": "Payment successful"})
-
-        #Payment failed
-        return JsonResponse({"ResultCode": result_code, "ResultDesc": "Payment failed"})
-
-    except (json.JSONDecodeError, KeyError) as e:
-        return HttpResponseBadRequest(f"Invalid request data: {str(e)}")
-
+    return JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
