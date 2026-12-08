@@ -22,20 +22,43 @@ import {
   Menu,
   X,
   Settings as SettingsIcon,
-  CreditCard,
   Pencil,
-  Save,
+  CreditCard,
+  Phone,
 } from "lucide-react";
 
 import { toast } from "sonner";
 import { properties } from "../data";
 import { login as loginUser, register as registerUser, logout as logoutUser } from "../service";
-import {
-  getSavedBookings,
-  completePendingBooking,
-  updateSavedBooking,
-} from "../bookingStorage";
 
+
+const PENDING_BOOKING_KEY = "zara-homes-pending-booking";
+
+function getPendingBooking() {
+  try {
+    return JSON.parse(localStorage.getItem(PENDING_BOOKING_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function getPostAuthDestination(location) {
+  const pending = getPendingBooking();
+  return {
+    path:
+      location.state?.next ||
+      (pending?.propertyId ? `/properties/${pending.propertyId}` : "/dashboard"),
+    booking:
+      location.state?.booking ||
+      (pending
+        ? {
+            checkIn: pending.checkIn,
+            checkOut: pending.checkOut,
+            guests: pending.guests,
+          }
+        : undefined),
+  };
+}
 
 function AuthShell({ title, copy, children }) {
   return (
@@ -126,10 +149,11 @@ export function Login() {
 
           try {
             await loginUser(d.get("username"), d.get("password"));
-            const pending = completePendingBooking();
             toast.success("You are signed in.");
-            navigate(pending ? "/dashboard/bookings" : (location.state?.next || "/dashboard"), {
+            const destination = getPostAuthDestination(location);
+            navigate(destination.path, {
               replace: true,
+              state: { booking: destination.booking },
             });
           } catch (error) {
             const message = error.response?.data?.detail
@@ -232,10 +256,11 @@ export function Register() {
               password: d.get("password"),
               full_name: d.get("name"),
             });
-            const pending = completePendingBooking();
             toast.success("Your account has been created.");
-            navigate(pending ? "/dashboard/bookings" : (location.state?.next || "/dashboard"), {
+            const destination = getPostAuthDestination(location);
+            navigate(destination.path, {
               replace: true,
+              state: { booking: destination.booking },
             });
           } catch (error) {
             const details = error.response?.data;
@@ -387,137 +412,64 @@ export function ForgotPassword() {
 }
 
 
-// Reservation requests are stored locally until the Django booking API is available.
-function formatBookingDates(booking) {
-  if (booking.checkIn && booking.checkOut) {
-    const options = { day: "2-digit", month: "short", year: "numeric" };
-    const start = new Date(`${booking.checkIn}T00:00:00`).toLocaleDateString("en-GB", options);
-    const end = new Date(`${booking.checkOut}T00:00:00`).toLocaleDateString("en-GB", options);
-    return `${start} – ${end}`;
+// Booking requests saved in this browser are shown until the backend
+// provides the user's verified booking history.
+function getUserKey() {
+  try {
+    const user = JSON.parse(localStorage.getItem("zara-homes-user") || "null");
+    return String(user?.id || user?.username || user?.email || "guest");
+  } catch {
+    return "guest";
   }
-  return booking.dates || "Dates not set";
 }
 
-function getBookingStatus(booking) {
-  if (booking.status === "Completed") return "Completed";
-  if (booking.status === "Cancelled") return "Cancelled";
-  return booking.status || "Request saved";
+function getAccountUser() {
+  try {
+    const user = JSON.parse(localStorage.getItem("zara-homes-user") || "null");
+    return user && typeof user === "object" && !Array.isArray(user) ? user : {};
+  } catch {
+    return {};
+  }
 }
 
-function BookingEditor({ booking, onClose, onSave }) {
-  const [propertyId, setPropertyId] = useState(String(booking.propertyId || properties[0].id));
-  const [checkIn, setCheckIn] = useState(booking.checkIn || "");
-  const [checkOut, setCheckOut] = useState(booking.checkOut || "");
-  const [guests, setGuests] = useState(Number(booking.guests || 1));
-  const property = properties.find((item) => item.id === Number(propertyId)) || properties[0];
-  const nights = checkIn && checkOut && checkOut > checkIn
-    ? Math.round((new Date(`${checkOut}T00:00:00`) - new Date(`${checkIn}T00:00:00`)) / 86400000)
-    : 0;
-
-  function submit(event) {
-    event.preventDefault();
-    if (!checkIn || !checkOut || checkOut <= checkIn) {
-      toast.error("Choose valid check-in and check-out dates.");
-      return;
-    }
-    if (guests > property.guests) {
-      toast.error(`This property accommodates up to ${property.guests} guests.`);
-      return;
-    }
-    onSave({
-      propertyId: property.id,
-      checkIn,
-      checkOut,
-      guests,
-    });
+function getUserBookings() {
+  try {
+    const allBookings = JSON.parse(
+      localStorage.getItem("zara-homes-booking-requests") || "[]"
+    );
+    return allBookings.filter((booking) => booking.userKey === getUserKey());
+  } catch {
+    return [];
   }
+}
 
+function BookingEmptyState({ history }) {
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-slate-950/50 p-4">
-      <form onSubmit={submit} className="my-8 w-full max-w-lg space-y-4 rounded-2xl bg-white p-6 shadow-xl dark:bg-[#14283b]">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-xl font-bold text-ink dark:text-white">Edit your booking</h2>
-            <p className="mt-1 text-sm text-slate-500">Change the property, dates or number of guests.</p>
-          </div>
-          <button type="button" onClick={onClose} aria-label="Close editor" className="rounded-full p-2 hover:bg-slate-100 dark:hover:bg-slate-800">
-            <X size={19} />
-          </button>
-        </div>
-
-        <label className="block text-sm font-semibold dark:text-white">
-          Property
-          <select value={propertyId} onChange={(event) => { setPropertyId(event.target.value); setGuests(1); }} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm dark:border-slate-700 dark:bg-slate-900">
-            {properties.map((item) => <option key={item.id} value={item.id}>{item.name} — KES {item.price.toLocaleString()}/night</option>)}
-          </select>
-        </label>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block text-sm font-semibold dark:text-white">
-            Check-in
-            <input required type="date" min={new Date().toISOString().slice(0, 10)} value={checkIn} onChange={(event) => setCheckIn(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-3 text-sm dark:border-slate-700" />
-          </label>
-          <label className="block text-sm font-semibold dark:text-white">
-            Check-out
-            <input required type="date" min={checkIn || new Date().toISOString().slice(0, 10)} value={checkOut} onChange={(event) => setCheckOut(event.target.value)} className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-3 py-3 text-sm dark:border-slate-700" />
-          </label>
-        </div>
-
-        <label className="block text-sm font-semibold dark:text-white">
-          Guests
-          <select value={guests} onChange={(event) => setGuests(Number(event.target.value))} className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm dark:border-slate-700 dark:bg-slate-900">
-            {Array.from({ length: property.guests }, (_, index) => index + 1).map((count) => <option key={count} value={count}>{count} {count === 1 ? "guest" : "guests"}</option>)}
-          </select>
-        </label>
-
-        <div className="rounded-xl bg-brand-soft p-4 text-sm dark:bg-slate-800">
-          <div className="flex justify-between text-slate-600 dark:text-slate-300"><span>{nights || 0} nights × KES {property.price.toLocaleString()}</span><strong>KES {(nights * property.price).toLocaleString()}</strong></div>
-          <p className="mt-2 text-xs text-slate-500">This is an updated estimate. Availability and final price must be confirmed by Zara Homes.</p>
-        </div>
-
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <button type="button" onClick={onClose} className="rounded-full border border-slate-200 px-5 py-3 text-sm font-semibold dark:border-slate-700">Cancel</button>
-          <button type="submit" className="inline-flex items-center justify-center gap-2 rounded-full bg-brand px-5 py-3 text-sm font-bold text-white"><Save size={16} /> Save changes</button>
-        </div>
-      </form>
+    <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center dark:border-slate-700 dark:bg-[#14283b]">
+      <CalendarDays className="mx-auto text-slate-400" size={30} />
+      <h3 className="mt-4 font-heading text-lg font-bold text-ink dark:text-white">
+        {history ? "No completed stays yet" : "No bookings yet"}
+      </h3>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">
+        {history
+          ? "Completed reservations will appear here after they are confirmed by Zara Homes."
+          : "When you save a booking request, you will find it here."}
+      </p>
+      <Link
+        to="/properties"
+        className="mt-5 inline-flex rounded-full bg-brand px-5 py-3 text-sm font-bold text-white"
+      >
+        Explore houses
+      </Link>
     </div>
   );
 }
-
-function PaymentPanel({ booking, onClose }) {
-  const [phone, setPhone] = useState("");
-  return (
-    <div className="fixed inset-0 z-[70] grid place-items-center overflow-y-auto bg-slate-950/50 p-4">
-      <div className="my-8 w-full max-w-md rounded-2xl bg-white p-6 shadow-xl dark:bg-[#14283b]">
-        <div className="flex items-start justify-between">
-          <div>
-            <h2 className="text-xl font-bold dark:text-white">Continue payment</h2>
-            <p className="mt-1 text-sm text-slate-500">{booking.property} · KES {booking.amount.toLocaleString()}</p>
-          </div>
-          <button onClick={onClose} aria-label="Close payment panel" className="rounded-full p-2 hover:bg-slate-100 dark:hover:bg-slate-800"><X size={19} /></button>
-        </div>
-        <label className="mt-5 block text-sm font-semibold dark:text-white">
-          M-Pesa phone number
-          <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="07XXXXXXXX or 2547XXXXXXXX" inputMode="tel" className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-4 py-3 font-normal dark:border-slate-700" />
-        </label>
-        <div className="mt-4 rounded-xl bg-amber-50 p-4 text-sm leading-6 text-amber-800">
-          Payment initiation is not connected yet. Your booking is still unpaid. This screen will send an STK Push once the Django payment endpoint is available.
-        </div>
-        <button type="button" onClick={() => toast.info("M-Pesa payments are not connected yet. No money has been requested or charged.")} className="mt-5 w-full rounded-full bg-brand px-5 py-3 text-sm font-bold text-white">Request M-Pesa payment</button>
-      </div>
-    </div>
-  );
-}
-
 
 function SideLayout({ children }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
 
-  const user = JSON.parse(
-    localStorage.getItem("zara-homes-user") ||
-    '{"name":"Guest","email":""}'
-  );
+  const user = getAccountUser();
 
   const items = [
     ["Overview", "/dashboard", LayoutDashboard],
@@ -599,14 +551,24 @@ function SideLayout({ children }) {
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-white p-5 transition-transform dark:bg-[#101e2c] lg:hidden ${
+        className={`fixed inset-y-0 left-0 z-40 w-[min(86vw,18rem)] overflow-y-auto bg-white p-5 pb-24 transition-transform dark:bg-[#101e2c] lg:hidden ${
           open ? "translate-x-0" : "-translate-x-full"
         }`}
       >
+        <div className="mb-2 flex justify-end">
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Close dashboard menu"
+            className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <X size={20} />
+          </button>
+        </div>
         {side}
       </aside>
 
-      <main className="min-h-screen lg:pl-64">
+      <main className="min-h-screen min-w-0 lg:pl-64">
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white/90 px-5 backdrop-blur dark:border-slate-800 dark:bg-[#101e2c]/90">
 
           <button
@@ -627,7 +589,7 @@ function SideLayout({ children }) {
 
         </header>
 
-        <div className="mx-auto max-w-7xl p-5 sm:p-8">
+        <div className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
           {children}
         </div>
       </main>
@@ -652,121 +614,262 @@ function Title({ title, copy }) {
 }
 
 
-function BookingCard({ b, onEdit, onPay }) {
-  const status = getBookingStatus(b);
-  const paymentStatus = b.paymentStatus || "Not started";
+function formatBookingDate(value) {
+  if (!value) return "Not provided";
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString("en-KE", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+      });
+}
+
+function BookingCard({ b }) {
+  const [showPayment, setShowPayment] = useState(false);
+  const [phone, setPhone] = useState(b.paymentPhone || "");
+  const navigate = useNavigate();
+  const paid = b.paymentStatus === "Paid";
+  const paymentPending = ["Pending", "Not started", "Payment requested", "Pending verification"].includes(b.paymentStatus);
+
+  function savePaymentRequest(event) {
+    event.preventDefault();
+    const normalizedPhone = phone.replace(/[\s-]/g, "");
+    if (!/^0?7\d{8}$/.test(normalizedPhone) && !/^2547\d{8}$/.test(normalizedPhone)) {
+      toast.error("Enter a valid Kenyan M-Pesa number.");
+      return;
+    }
+
+    const all = JSON.parse(localStorage.getItem("zara-homes-booking-requests") || "[]");
+    const updated = all.map((item) => item.ref === b.ref
+      ? { ...item, paymentPhone: normalizedPhone, paymentStatus: "Pending verification", paymentRequestedAt: new Date().toISOString() }
+      : item
+    );
+    localStorage.setItem("zara-homes-booking-requests", JSON.stringify(updated));
+    setShowPayment(false);
+    toast.info("Payment request saved. The M-Pesa STK prompt will be sent when the payment endpoint is connected.");
+    window.location.reload();
+  }
+
+  function editBooking() {
+    const matchingProperty = properties.find((property) =>
+      property.id === b.propertyId || property.name === b.property
+    );
+    if (!matchingProperty) {
+      toast.error("The original property could not be matched. Use Change property to select a stay.");
+      return;
+    }
+    navigate(`/properties/${matchingProperty.id}?editBooking=${encodeURIComponent(b.ref)}`);
+  }
 
   return (
-    <div className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#14283b] sm:flex-row">
-      <img src={b.image} alt={b.property} className="h-44 w-full rounded-xl object-cover sm:h-36 sm:w-44" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap justify-between gap-2">
-          <span className="text-xs text-slate-500">{b.ref}</span>
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">{status}</span>
-        </div>
-        <h3 className="mt-2 font-heading text-lg font-bold text-ink dark:text-white">{b.property}</h3>
-        <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500"><MapPin size={13} />{b.location}</p>
-        <p className="mt-3 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"><CalendarDays size={15} />{formatBookingDates(b)}</p>
-        <p className="mt-2 text-sm font-bold text-brand dark:text-blue-300">KES {Number(b.amount || 0).toLocaleString()}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className={`rounded-full px-3 py-1 text-xs font-semibold ${paymentStatus === "Paid" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>Payment: {paymentStatus}</span>
-          {status !== "Completed" && status !== "Cancelled" && (
-            <>
-              <button type="button" onClick={() => onEdit(b)} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-brand hover:text-brand dark:border-slate-700 dark:text-slate-200"><Pencil size={13} /> Edit stay</button>
-              {paymentStatus !== "Paid" && <button type="button" onClick={() => onPay(b)} className="inline-flex items-center gap-1 rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-white"><CreditCard size={13} /> Continue payment</button>}
-            </>
+    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#14283b]">
+      <div className="flex flex-col gap-4 sm:flex-row">
+        <img
+          src={b.image}
+          alt={b.property || "Booked property"}
+          className="h-44 w-full rounded-xl object-cover sm:h-36 sm:w-44"
+        />
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500">{b.ref}</span>
+            <span className={`rounded-full px-3 py-1 text-xs font-bold ${
+              b.status === "Completed" ? "bg-emerald-50 text-emerald-700" :
+              b.status === "Cancelled" ? "bg-rose-50 text-rose-700" :
+              "bg-amber-50 text-amber-700"
+            }`}>{b.status || "Request saved"}</span>
+          </div>
+
+          <h3 className="mt-2 font-heading text-lg font-bold text-ink dark:text-white">{b.property}</h3>
+          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <MapPin size={13} /> {b.location || "Kenya"}
+          </p>
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+            <CalendarDays size={15} />
+            {b.dates || `${formatBookingDate(b.checkIn)} – ${formatBookingDate(b.checkOut)}`}
+          </p>
+          <p className="mt-2 text-sm font-bold text-brand dark:text-blue-300">
+            KES {Number(b.amount || 0).toLocaleString("en-KE")}
+          </p>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              paid ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+            }`}>
+              Payment: {b.paymentStatus || "Not started"}
+            </span>
+            {paid && b.paymentReference && (
+              <span className="text-xs text-slate-500">Receipt: {b.paymentReference}</span>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {b.status !== "Completed" && b.status !== "Cancelled" && (
+              <>
+              <button type="button" onClick={editBooking}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:border-brand hover:text-brand dark:border-slate-700 dark:text-slate-200">
+                <Pencil size={14} /> Edit dates
+              </button>
+              <Link to={`/properties?editBooking=${encodeURIComponent(b.ref)}`}
+                className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:border-brand hover:text-brand dark:border-slate-700 dark:text-slate-200">
+                <House size={14} /> Change property
+              </Link>
+              </>
+            )}
+            {!paid && b.status !== "Cancelled" && (
+              <button type="button" onClick={() => setShowPayment((value) => !value)}
+                className="inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-bold text-white hover:bg-brand-mid">
+                <CreditCard size={14} /> Continue payment
+              </button>
+            )}
+          </div>
+
+          {showPayment && (
+            <form onSubmit={savePaymentRequest} className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 dark:border-slate-700 dark:bg-slate-900">
+              <h4 className="text-sm font-bold text-ink dark:text-white">Continue with M-Pesa</h4>
+              <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-400">
+                Enter the phone number you want to use. This saves your payment request; an actual STK push and payment verification require the backend payment endpoint.
+              </p>
+              <label className="mt-3 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                M-Pesa phone number
+                <span className="mt-1 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 dark:border-slate-700 dark:bg-[#14283b]">
+                  <Phone size={15} className="text-slate-400" />
+                  <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="07XXXXXXXX" className="w-full bg-transparent py-2.5 text-sm outline-none" required />
+                </span>
+              </label>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="submit" className="rounded-full bg-brand px-4 py-2 text-xs font-bold text-white">Save payment request</button>
+                <button type="button" onClick={() => setShowPayment(false)} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">Cancel</button>
+              </div>
+            </form>
           )}
+
+          <div className="mt-3 grid gap-1 text-xs text-slate-500 sm:grid-cols-2">
+            <span>Booked on: {b.createdAt ? new Date(b.createdAt).toLocaleString("en-KE") : "Date unavailable"}</span>
+            <span>Guests: {b.guests || 1}</span>
+          </div>
         </div>
       </div>
     </div>
   );
 }
 
-
 export function Dashboard() {
-  const navigate = useNavigate();
-  const u = JSON.parse(localStorage.getItem("zara-homes-user") || '{"name":"Guest"}');
-  const [items, setItems] = useState(() => getSavedBookings());
-  const upcoming = items.filter((booking) => !["Completed", "Cancelled"].includes(getBookingStatus(booking)));
-  const completed = items.filter((booking) => getBookingStatus(booking) === "Completed");
+  const u = getAccountUser();
+  const displayName = String(u.full_name || u.name || u.username || "Guest");
+  const userBookings = getUserBookings();
+  const upcomingBookings = userBookings.filter(
+    (booking) => booking.status !== "Completed" && booking.status !== "Cancelled"
+  );
+  const completedBookings = userBookings.filter(
+    (booking) => booking.status === "Completed"
+  );
 
   return (
     <SideLayout>
-      <Title title={`Welcome back, ${(u.full_name || u.name || u.username || "Guest").split(" ")[0]}`} copy="Here's an overview of your stays and account activity." />
-      <div className="grid gap-4 sm:grid-cols-3">
+      <Title
+        title={`Welcome back, ${displayName.split(" ")[0] || "Guest"}`}
+        copy="Here's an overview of your stays and account activity."
+      />
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          ["Total bookings", items.length, CalendarDays],
-          ["Upcoming stays", upcoming.length, Clock3],
-          ["Completed stays", completed.length, CheckCircle2],
+          ["Total bookings", userBookings.length, CalendarDays],
+          ["Upcoming stays", upcomingBookings.length, Clock3],
+          ["Completed stays", completedBookings.length, CheckCircle2],
         ].map(([title, count, Icon]) => (
-          <div key={title} className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#14283b]">
+          <div
+            key={title}
+            className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#14283b]"
+          >
             <Icon className="text-brand dark:text-blue-300" />
-            <p className="mt-4 font-heading text-3xl font-extrabold dark:text-white">{String(count).padStart(2, "0")}</p>
+            <p className="mt-4 font-heading text-3xl font-extrabold text-ink dark:text-white">
+              {String(count).padStart(2, "0")}
+            </p>
             <p className="mt-1 text-sm text-slate-500">{title}</p>
           </div>
         ))}
       </div>
-      <div className="mt-9 flex justify-between">
-        <h2 className="font-heading text-lg font-bold dark:text-white">Recent bookings</h2>
-        <Link to="/dashboard/bookings" className="text-sm font-bold text-brand dark:text-blue-300">View all</Link>
+
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-heading text-lg font-bold text-ink dark:text-white">
+          Recent bookings
+        </h2>
+        <Link
+          to="/dashboard/bookings"
+          className="text-sm font-bold text-brand dark:text-blue-300"
+        >
+          View all
+        </Link>
       </div>
+
       <div className="mt-4 space-y-4">
-        {items.slice(0, 3).map((booking) => <BookingCard key={booking.ref} b={booking} onEdit={() => navigate("/dashboard/bookings")} onPay={() => navigate("/dashboard/bookings")} />)}
-        {!items.length && <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-[#14283b]"><p className="font-semibold dark:text-white">No bookings yet</p><p className="mt-2 text-sm text-slate-500">Your reservation requests will appear here.</p></div>}
+        {userBookings.length ? (
+          userBookings.slice(0, 3).map((booking) => (
+            <BookingCard key={booking.ref} b={booking} />
+          ))
+        ) : (
+          <BookingEmptyState history={false} />
+        )}
       </div>
-      <div className="mt-8 rounded-2xl bg-brand p-6 text-white">
-        <p className="text-xs font-bold uppercase tracking-widest text-blue-200">READY FOR ANOTHER GETAWAY?</p>
-        <h2 className="mt-2 font-heading text-2xl font-bold">Find your next favourite place.</h2>
-        <Link to="/properties" className="mt-4 inline-block rounded-full bg-white px-5 py-3 text-sm font-bold text-brand">Explore houses →</Link>
+
+      <div className="mt-8 rounded-2xl bg-brand p-5 text-white sm:p-6">
+        <p className="text-xs font-bold uppercase tracking-widest text-blue-200">
+          READY FOR ANOTHER GETAWAY?
+        </p>
+        <h2 className="mt-2 font-heading text-xl font-bold sm:text-2xl">
+          Find your next favourite place.
+        </h2>
+        <Link
+          to="/properties"
+          className="mt-4 inline-flex rounded-full bg-white px-5 py-3 text-sm font-bold text-brand"
+        >
+          Explore houses →
+        </Link>
       </div>
+
+      <p className="mt-5 text-xs leading-5 text-slate-500">
+        These booking requests are currently stored on this device. Server-verified booking history will be available when the Django booking endpoint is connected.
+      </p>
     </SideLayout>
   );
 }
 
-
 export function BookingList({ history = false }) {
-  const [items, setItems] = useState(() => getSavedBookings());
-  const [editing, setEditing] = useState(null);
-  const [paying, setPaying] = useState(null);
-
-  function saveChanges(changes) {
-    const updated = updateSavedBooking(editing.ref, changes);
-    if (!updated) {
-      toast.error("Could not update this booking request.");
-      return;
-    }
-    setItems(getSavedBookings());
-    setEditing(null);
-    toast.success("Booking request updated in this browser. Final availability and price still need confirmation.");
-  }
-
+  const allBookings = getUserBookings();
   const list = history
-    ? items.filter((booking) => getBookingStatus(booking) === "Completed")
-    : items.filter((booking) => !["Completed", "Cancelled"].includes(getBookingStatus(booking)));
+    ? allBookings.filter((booking) => booking.status === "Completed" || booking.status === "Cancelled" || (booking.checkOut && booking.checkOut < new Date().toISOString().slice(0, 10)))
+    : allBookings.filter((booking) => booking.status !== "Completed" && booking.status !== "Cancelled" && (!booking.checkOut || booking.checkOut >= new Date().toISOString().slice(0, 10)));
 
   return (
     <SideLayout>
-      <Title title={history ? "Booking history" : "My bookings"} copy={history ? "Look back at completed stays associated with your account." : "Review your requests, edit your stay or continue payment."} />
-      <div className="space-y-4">
-        {list.map((booking) => (
-          <BookingCard key={booking.ref} b={booking} onEdit={setEditing} onPay={setPaying} />
-        ))}
-        {!list.length && (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center dark:border-slate-700 dark:bg-[#14283b]">
-            <CalendarDays size={30} className="mx-auto text-slate-400" />
-            <h2 className="mt-4 font-bold text-ink dark:text-white">{history ? "No completed stays yet" : "No bookings yet"}</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500">{history ? "Completed reservations will appear here after Zara Homes confirms and completes your stay." : "When you start a booking request, it will appear here so you can review and update it."}</p>
-            <Link to="/properties" className="mt-5 inline-flex rounded-full bg-brand px-5 py-3 text-sm font-bold text-white">Explore houses</Link>
-          </div>
-        )}
-      </div>
-      {!history && <p className="mt-5 text-xs leading-5 text-slate-500">These are locally saved booking requests, not confirmed reservations. The Django booking service must validate availability and save changes before they become official.</p>}
-      {editing && <BookingEditor booking={editing} onClose={() => setEditing(null)} onSave={saveChanges} />}
-      {paying && <PaymentPanel booking={paying} onClose={() => setPaying(null)} />}
+      <Title
+        title={history ? "Booking history" : "My bookings"}
+        copy={
+          history
+            ? "Review previous stays, booking dates, property locations and payment records."
+            : "Review your saved booking requests and upcoming reservations."
+        }
+      />
+
+      {list.length ? (
+        <div className="space-y-4">
+          {list.map((booking) => (
+            <BookingCard key={booking.ref} b={booking} />
+          ))}
+        </div>
+      ) : (
+        <BookingEmptyState history={history} />
+      )}
+
+      <p className="mt-5 text-xs leading-5 text-slate-500">
+        Booking records currently come from this browser. Payment status is not verified by the server until the Django booking and payment endpoints are connected.
+      </p>
     </SideLayout>
   );
 }
-
 
 export function Saved() {
   return (
@@ -811,10 +914,7 @@ export function Saved() {
 
 
 export function Profile() {
-  const u = JSON.parse(
-    localStorage.getItem("zara-homes-user") ||
-    '{"name":"Guest","email":"","phone":""}'
-  );
+  const u = getAccountUser();
 
   return (
     <SideLayout>

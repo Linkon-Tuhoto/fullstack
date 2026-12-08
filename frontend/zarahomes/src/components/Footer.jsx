@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { House, Mail, MapPin, Phone } from "lucide-react";
 import { FaFacebookF, FaInstagram } from "react-icons/fa";
+import { CONTACT_PHONE, WHATSAPP_NUMBER } from "../config";
 
 const exploreLinks = [
   { label: "Explore stays", to: "/properties" },
@@ -56,7 +57,7 @@ export default function Footer() {
           <h3 className="mb-5 text-xs font-bold uppercase tracking-widest text-blue-200">Get in touch</h3>
           <div className="space-y-4 text-sm text-white/65">
             <p className="flex items-center gap-3"><MapPin size={17} />Kenya</p>
-            <a href="tel:+254700000000" className="flex items-center gap-3 transition-colors hover:text-white"><Phone size={17} />+254 700 000 000</a>
+            <a href={`tel:+${WHATSAPP_NUMBER}`} className="flex items-center gap-3 transition-colors hover:text-white"><Phone size={17} />{CONTACT_PHONE}</a>
             <a href="mailto:hello@zarahomes.co.ke" className="flex items-center gap-3 transition-colors hover:text-white"><Mail size={17} />hello@zarahomes.co.ke</a>
           </div>
         </div>
