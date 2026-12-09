@@ -1,4 +1,6 @@
 from django.db import models
+from django.conf import settings
+from Room_booking.models import Room
 
 class Payment(models.Model):
     class StatusChoices(models.TextChoices):
@@ -47,3 +49,9 @@ booking = models.ForeignKey(
     related_name="payments",
     null=True, blank=True,
 )
+class Booking(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    room = models.ForeignKey(Room, on_delete=models.CASCADE)
+    check_in = models.DateField()
+    check_out = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
