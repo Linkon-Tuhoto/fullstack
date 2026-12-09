@@ -3,17 +3,19 @@ import json
 import logging
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import requests
 from django.db import transaction
 from django.http import HttpResponseBadRequest, JsonResponse
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_POST
 from dotenv import load_dotenv
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
-from Room_booking.models import Booking  # adjust app/model name to yours
-from .models import Payment
+from .models import Booking, Payment
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -23,22 +25,39 @@ CONSUMER_SECRET = os.getenv("CONSUMER_SECRET")
 MPESA_SHORTCODE = os.getenv("MPESA_SHORTCODE")
 MPESA_PASSKEY = os.getenv("MPESA_PASSKEY")
 CALLBACK_URL = os.getenv("CALLBACK_URL")
-MPESA_BASE_URL = os.getenv("MPESA_BASE_URL")  # sandbox: https://sandbox.safaricom.co.ke
+MPESA_BASE_URL = os.getenv("MPESA_BASE_URL", "https://sandbox.safaricom.co.ke")
 
 REQUEST_TIMEOUT = 15  # seconds, so a slow Daraja never hangs a worker
+RETRY_COOLDOWN = timedelta(minutes=2)
 S = Payment.StatusChoices
 
 
 # --------------------------------------------------------------------------
 # Daraja helpers
 # --------------------------------------------------------------------------
+def _check_config():
+    missing = [
+        name
+        for name, value in {
+            "CONSUMER_KEY": CONSUMER_KEY,
+            "CONSUMER_SECRET": CONSUMER_SECRET,
+            "MPESA_SHORTCODE": MPESA_SHORTCODE,
+            "MPESA_PASSKEY": MPESA_PASSKEY,
+            "CALLBACK_URL": CALLBACK_URL,
+        }.items()
+        if not value
+    ]
+    if missing:
+        raise RuntimeError(f"Missing M-Pesa env variables: {', '.join(missing)}")
+
+
 def format_phone_number(phone):
     phone = str(phone).replace("+", "").replace(" ", "")
-    if re.match(r"^254\d{9}$", phone):
+    if re.fullmatch(r"254[17]\d{8}", phone):
         return phone
-    if phone.startswith("0") and len(phone) == 10:
+    if re.fullmatch(r"0[17]\d{8}", phone):
         return "254" + phone[1:]
-    raise ValueError("Invalid phone number format")
+    raise ValueError("Enter a valid Safaricom number, e.g. 0712345678")
 
 
 def generate_access_token():
@@ -49,7 +68,7 @@ def generate_access_token():
             headers={"Authorization": f"Basic {credentials}"},
             timeout=REQUEST_TIMEOUT,
         ).json()
-    except requests.RequestException as e:
+    except (requests.RequestException, ValueError) as e:
         raise Exception(f"Failed to connect to M-Pesa: {e}")
 
     if "access_token" not in response:
@@ -65,8 +84,9 @@ def _password_and_timestamp():
     return password, timestamp
 
 
-def initiate_stk_push(phone, amount):
+def initiate_stk_push(phone, amount, reference):
     try:
+        _check_config()
         token = generate_access_token()
         password, timestamp = _password_and_timestamp()
 
@@ -80,7 +100,7 @@ def initiate_stk_push(phone, amount):
             "PartyB": MPESA_SHORTCODE,
             "PhoneNumber": phone,
             "CallBackURL": CALLBACK_URL,
-            "AccountReference": "RoomBooking",
+            "AccountReference": reference,
             "TransactionDesc": "Room booking payment",
         }
         return requests.post(
@@ -96,6 +116,7 @@ def initiate_stk_push(phone, amount):
 
 def query_stk_push(checkout_request_id):
     try:
+        _check_config()
         token = generate_access_token()
         password, timestamp = _password_and_timestamp()
 
@@ -119,78 +140,102 @@ def query_stk_push(checkout_request_id):
 # --------------------------------------------------------------------------
 # Shared logic
 # --------------------------------------------------------------------------
-def _error(message, status=400):
-    return JsonResponse({"error": message}, status=status)
-
-
 def finalize_payment(checkout_request_id, result_code, items=None):
     """Move a pending payment to its final state. Safe to call repeatedly."""
+    items = items or {}
     with transaction.atomic():
         payment = (
-            Payment.objects.select_for_update()
+            Payment.objects.select_for_update(of=("self",))  # lock only the payment row
             .select_related("booking")
             .filter(checkout_request_id=checkout_request_id)
             .first()
         )
-        if payment is None or payment.status != S.PENDING:
-            return payment  # unknown or already finalized: do nothing
+        if payment is None:
+            return None
+
+        # Already finalized: just backfill the receipt if the callback arrives late
+        if payment.status != S.PENDING:
+            receipt = items.get("MpesaReceiptNumber")
+            if receipt and not payment.mpesa_receipt_number:
+                payment.mpesa_receipt_number = receipt
+                payment.save(update_fields=["mpesa_receipt_number", "updated_at"])
+            return payment
+
+        new_booking_status = None
 
         if result_code == 0:
-            items = items or {}
+            paid = items.get("Amount")
+            if paid is not None and int(paid) != int(payment.amount):
+                logger.error(
+                    "Amount mismatch for %s: paid %s, expected %s",
+                    checkout_request_id, paid, payment.amount,
+                )
+                return payment  # leave pending for manual review
+
             payment.mpesa_receipt_number = items.get("MpesaReceiptNumber")
             payment.status = S.COMPLETED
-            booking_status = "paid"
+            new_booking_status = Booking.PaymentStatus.PAID
         elif result_code == 1032:  # customer cancelled the prompt
             payment.status = S.CANCELED
-            booking_status = "failed"
         else:
             payment.status = S.FAILED
-            booking_status = "failed"
 
         payment.save()
-        if payment.booking:
-            payment.booking.payment_status = booking_status  # adjust to your choices
+
+        # Only a successful payment changes the booking, so retries stay possible
+        if payment.booking and new_booking_status:
+            payment.booking.payment_status = new_booking_status
             payment.booking.save(update_fields=["payment_status"])
         return payment
 
 
-def _payment_status_response(checkout_request_id):
+def _payment_status_response(checkout_request_id, user):
     payment = (
-        Payment.objects.filter(checkout_request_id=checkout_request_id)
+        Payment.objects.filter(
+            checkout_request_id=checkout_request_id, booking__user=user
+        )
         .values("status")
         .first()
     )
     if payment is None:
-        return _error("Payment not found", 404)
-    return JsonResponse(payment)
+        return Response({"error": "Payment not found"}, status=404)
+    return Response(payment)
 
 
 # --------------------------------------------------------------------------
 # Endpoints
 # --------------------------------------------------------------------------
-@csrf_exempt
-@require_POST
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def stk_push_view(request):
     """POST {booking_id, phone} -> triggers the M-Pesa prompt on the phone."""
     try:
-        data = json.loads(request.body)
-        booking = Booking.objects.get(id=data["booking_id"])
-        phone = format_phone_number(data["phone"])
-    except (json.JSONDecodeError, KeyError):
-        return _error("booking_id and phone are required")
-    except Booking.DoesNotExist:
-        return _error("Booking not found", 404)
-    except ValueError as e:
-        return _error(str(e))
+        booking = Booking.objects.get(id=request.data["booking_id"], user=request.user)
+        phone = format_phone_number(request.data["phone"])
+    except (KeyError, TypeError):
+        return Response({"error": "booking_id and phone are required"}, status=400)
+    except (Booking.DoesNotExist, ValueError) as e:
+        if isinstance(e, Booking.DoesNotExist):
+            return Response({"error": "Booking not found"}, status=404)
+        return Response({"error": str(e)}, status=400)
 
-    amount = int(booking.total_price)  # server-side amount; adjust field name
+    if booking.payment_status == Booking.PaymentStatus.PAID:
+        return Response({"error": "Booking already paid"}, status=409)
 
-    response = initiate_stk_push(phone, amount)
+    recent = timezone.now() - RETRY_COOLDOWN
+    if booking.payments.filter(status=S.PENDING, created_at__gte=recent).exists():
+        return Response(
+            {"error": "A prompt was just sent. Check your phone."}, status=409
+        )
+
+    amount = int(booking.total_price)  # server-side amount, never from the client
+
+    response = initiate_stk_push(phone, amount, f"BOOKING{booking.id}")
     if response.get("ResponseCode") != "0":
         message = response.get("errorMessage") or response.get(
             "ResponseDescription", "STK push failed"
         )
-        return _error(message, 502)
+        return Response({"error": message}, status=502)
 
     Payment.objects.create(
         booking=booking,
@@ -200,16 +245,14 @@ def stk_push_view(request):
         merchant_request_id=response.get("MerchantRequestID"),
         status=S.PENDING,
     )
-    return JsonResponse({"checkout_request_id": response["CheckoutRequestID"]})
+    return Response({"checkout_request_id": response["CheckoutRequestID"]})
 
 
 @csrf_exempt
 def payment_callback(request):
-    """Webhook called by Safaricom with the final result."""
+    """Webhook called by Safaricom with the final result. Must stay open."""
     if request.method != "POST":
         return HttpResponseBadRequest("Only POST requests are allowed")
-
-    logger.info("MPESA CALLBACK: %s", request.body)
 
     try:
         cb = json.loads(request.body)["Body"]["stkCallback"]
@@ -222,27 +265,34 @@ def payment_callback(request):
     except (json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
         return HttpResponseBadRequest(f"Invalid request data: {e}")
 
+    logger.info("MPESA CALLBACK: checkout=%s code=%s", checkout_id, result_code)
     finalize_payment(checkout_id, result_code, items)
     return JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
 
 
-@csrf_exempt
-@require_POST
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
 def stk_status_view(request):
     """POST {checkout_request_id} -> asks Daraja directly (fallback if callback is lost)."""
-    try:
-        checkout_id = json.loads(request.body)["checkout_request_id"]
-    except (json.JSONDecodeError, KeyError):
-        return _error("checkout_request_id is required")
+    checkout_id = request.data.get("checkout_request_id")
+    if not checkout_id:
+        return Response({"error": "checkout_request_id is required"}, status=400)
+
+    owns_payment = Payment.objects.filter(
+        checkout_request_id=checkout_id, booking__user=request.user
+    ).exists()
+    if not owns_payment:
+        return Response({"error": "Payment not found"}, status=404)
 
     result = query_stk_push(checkout_id)
     if "ResultCode" in result:  # absent while Daraja is still processing
         finalize_payment(checkout_id, int(result["ResultCode"]))
 
-    return _payment_status_response(checkout_id)
+    return _payment_status_response(checkout_id, request.user)
 
 
-@require_GET
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def payment_status(request, checkout_id):
     """GET -> frontend polls this; reads only from your database."""
-    return _payment_status_response(checkout_id)
+    return _payment_status_response(checkout_id, request.user)

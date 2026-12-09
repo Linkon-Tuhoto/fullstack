@@ -59,4 +59,5 @@ def stk_push(phone: str, amount: int, reference: str) -> dict:
         headers={"Authorization": f"Bearer {get_token()}"},
         timeout=30,
     )
+    r.raise_for_status()
     return r.json()
