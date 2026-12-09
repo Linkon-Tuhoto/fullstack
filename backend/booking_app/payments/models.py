@@ -40,3 +40,4 @@ class Payment(models.Model):
 
     def __str__(self):
         return f"{self.mpesa_receipt_number} - {self.amount} KES"
+
