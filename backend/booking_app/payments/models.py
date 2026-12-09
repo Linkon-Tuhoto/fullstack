@@ -41,3 +41,9 @@ class Payment(models.Model):
     def __str__(self):
         return f"{self.mpesa_receipt_number} - {self.amount} KES"
 
+booking = models.ForeignKey(
+    "Room_booking.Booking",
+    on_delete=models.PROTECT,
+    related_name="payments",
+    null=True, blank=True,
+)
