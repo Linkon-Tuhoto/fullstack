@@ -114,6 +114,7 @@ def initiate_stk_push(phone, amount, reference):
         return {"ResponseCode": "1", "errorMessage": str(e)}
 
 
+
 def query_stk_push(checkout_request_id):
     try:
         _check_config()
@@ -248,28 +249,41 @@ def stk_push_view(request):
     return Response({"checkout_request_id": response["CheckoutRequestID"]})
 
 
-@csrf_exempt
+
+@csrf_exempt  # To allow POST requests from external sources like M-Pesa
 def payment_callback(request):
-    """Webhook called by Safaricom with the final result. Must stay open."""
     if request.method != "POST":
         return HttpResponseBadRequest("Only POST requests are allowed")
 
     try:
-        cb = json.loads(request.body)["Body"]["stkCallback"]
-        checkout_id = cb["CheckoutRequestID"]
-        result_code = int(cb["ResultCode"])
-        items = {
-            i["Name"]: i.get("Value")
-            for i in cb.get("CallbackMetadata", {}).get("Item", [])
-        }
-    except (json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
-        return HttpResponseBadRequest(f"Invalid request data: {e}")
+        callback_data = json.loads(request.body)  # Parse the request body
+        result_code = callback_data["Body"]["stkCallback"]["ResultCode"]
 
-    logger.info("MPESA CALLBACK: checkout=%s code=%s", checkout_id, result_code)
-    finalize_payment(checkout_id, result_code, items)
-    return JsonResponse({"ResultCode": 0, "ResultDesc": "Accepted"})
+        if result_code == 0:
+            # Successful transaction
+            checkout_id = callback_data["Body"]["stkCallback"]["CheckoutRequestID"]
+            metadata = callback_data["Body"]["stkCallback"]["CallbackMetadata"]["Item"]
 
+            amount = next(item["Value"] for item in metadata if item["Name"] == "Amount")
+            mpesa_code = next(item["Value"] for item in metadata if item["Name"] == "MpesaReceiptNumber")
+            phone = next(item["Value"] for item in metadata if item["Name"] == "PhoneNumber")
 
+            # Save transaction to the database
+            Transaction.objects.create(
+                amount=amount, 
+                checkout_id=checkout_id, 
+                mpesa_code=mpesa_code, 
+                phone_number=phone, 
+                status="Success"
+            )
+            return JsonResponse({"ResultCode": 0, "ResultDesc": "Payment successful"})
+
+        # Payment failed
+        return JsonResponse({"ResultCode": result_code, "ResultDesc": "Payment failed"})
+
+    except (json.JSONDecodeError, KeyError) as e:
+        return HttpResponseBadRequest(f"Invalid request data: {str(e)}")
+    
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def stk_status_view(request):
