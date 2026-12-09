@@ -6,12 +6,13 @@ from rest_framework import mixins,generics
 from rest_framework import permissions
 from rest_framework.authtoken.models import Token
 
-from .models import User
+from .models import Booking, User
 from django.contrib.auth import authenticate
 from rest_framework.exceptions import AuthenticationFailed,PermissionDenied
 
 from .models import Room,OccupiedDate
 from .serializers import RoomSerializer,OccupiedDateSerializer,UserSerializer
+from .serializers import BookingSerializer
 from .permissions import IsAdminOrReadOnly, IsOwnerOrReadOnly
 
 
@@ -48,6 +49,10 @@ class OccupiedDatesDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = OccupiedDate.objects.all()
     serializer_class = OccupiedDateSerializer
     permission_classes = [IsAdminOrReadOnly]
+
+class BookingList(generics.ListCreateAPIView):
+    queryset = Booking.objects.all()
+    serializer_class = BookingSerializer
 
 class UserList(generics.ListAPIView):
     queryset = User.objects.all()

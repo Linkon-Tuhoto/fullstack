@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import Room, OccupiedDate,RoomImage
 from .models import User
-
+from .models import Booking
 
 
 
@@ -59,3 +59,11 @@ class UserSerializer(serializers.HyperlinkedModelSerializer):
     # Hash the password before saving
     def validate_password(self, value):
         return make_password(value)
+
+
+class BookingSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Booking
+        fields = '__all__'
+        read_only_fields = ['user', 'created_at']
