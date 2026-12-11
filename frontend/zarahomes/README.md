@@ -1,44 +1,25 @@
-# Stayhaven frontend
+# Zara Homes frontend
 
-React + Vite + Tailwind CSS 4 frontend prototype for a houses and lodges booking platform.
+React + Vite frontend for the Zara Homes Django booking platform.
 
-## Run locally
+## Setup
 
 ```bash
 npm install
+cp .env.example .env
 npm run dev
 ```
 
-## Production build
+Set `VITE_API_URL` in `.env` to the base URL of the Django backend (for example `https://your-backend.onrender.com`). Do not add Daraja credentials or other backend secrets to this file.
 
-```bash
-npm run build
-```
+## Connected API
 
-## Project structure
+The frontend uses the Django endpoints for room listings, room details, registration, email login, the signed-in customer's profile, booking creation/history, M-Pesa STK push and payment-status checks. The browser sends the DRF token using `Authorization: Token <token>`.
 
-```text
-src/
-  assets/
-  components/
-    Navbar.jsx
-    Footer.jsx
-    Hero.jsx
-    Sections.jsx
-  pages/
-    PublicPages.jsx
-    AccountPages.jsx
-  data.js
-  App.jsx
-  main.jsx
-  index.css
-```
+## Notes
 
-Related UI components are grouped together to avoid unnecessary tiny files.
-
-## Prototype notes
-
-- Property listings, guest reviews and dashboard bookings use sample data.
-- Login and registration are demonstration flows using browser localStorage. They are not real authentication.
-- M-Pesa payments are not initiated by this frontend. Django and the payment gateway must handle real authentication, bookings and payments.
-- Replace sample contact details, property data and remote images before launch.
+- Properties shown in the catalogue and featured section are loaded from Django, not the old sample property array.
+- Bookings and history are loaded from the authenticated booking endpoint.
+- M-Pesa status is displayed as pending until the backend confirms completion.
+- Frontend route guards improve the user experience but are not a replacement for Django permissions.
+- Password-reset email delivery requires a backend endpoint and is not represented as completed in this frontend.

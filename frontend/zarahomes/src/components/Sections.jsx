@@ -1,5 +1,5 @@
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -11,7 +11,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { properties, reviews } from '../data';
+import { reviews, properties } from '../data';
 
 const reveal = {
   hidden: {
@@ -66,7 +66,10 @@ export function PropertyCard({ p }) {
         />
 
         <span className="absolute left-4 top-4 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-bold text-brand">
-          {p.tag}
+          {p.tag || p.type || "Available stay"}
+        </span>
+        <span className="absolute bottom-4 right-4 rounded-full bg-black/65 px-3 py-1.5 text-[11px] font-semibold text-white">
+          {p.images?.length || 1} photos
         </span>
 <button
           aria-label={`Save ${p.name}`}
@@ -86,15 +89,15 @@ export function PropertyCard({ p }) {
         </h3>
 
         <div className="mt-3 flex gap-3 text-xs text-slate-500">
-          <span>{p.guests} guests</span>
-          <span>{p.beds} bedrooms</span>
-          <span>{p.baths} bathrooms</span>
+          <span>{p.guests || p.maxOccupancy || 1} guests</span>
+          {p.bedrooms && <span>{p.bedrooms} bedrooms</span>}
+          {p.type && <span>{p.type}</span>}
         </div>
 
         <div className="mt-5 flex items-end justify-between border-t border-slate-100 pt-4 dark:border-slate-800">
           <p>
             <strong className="font-heading text-lg text-brand dark:text-blue-300">
-              KES {p.price.toLocaleString()}
+              {p.currency || "KES"} {Number(p.price || 0).toLocaleString("en-KE")}
             </strong>
 
             <span className="text-xs text-slate-500">
@@ -166,37 +169,17 @@ export function TrustSection() {
 }
 
 export function Featured() {
+  const featured = properties.slice(0, 4);
+
   return (
-    <section
-      id="properties"
-      className="bg-[#f7f9fc] py-24 dark:bg-[#0d1926]"
-    >
+    <section id="properties" className="bg-[#f7f9fc] py-24 dark:bg-[#0d1926]">
       <div className="mx-auto max-w-7xl px-5 md:px-8">
         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-          <Heading
-            eyebrow="FIND YOUR PLACE"
-            title="Stays worth discovering"
-            copy="Explore featured houses and lodges, each offering its own way to unwind."
-          />
-
-          <Link
-            to="/properties"
-            className="mb-10 text-sm font-bold text-brand dark:text-blue-300"
-          >
-            View all stays
-            <ArrowRight className="inline" size={17} />
-          </Link>
+          <Heading eyebrow="FIND YOUR PLACE" title="Stays worth discovering" copy="Explore houses and lodges available through Zara Homes." />
+          <Link to="/properties" className="mb-10 text-sm font-bold text-brand dark:text-blue-300">View all stays <ArrowRight className="inline" size={17} /></Link>
         </div>
-
-        <motion.div
-          initial="hidden"
-          whileInView="show"
-          viewport={{ once: true }}
-          className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          {properties.slice(0, 4).map((p) => (
-            <PropertyCard key={p.id} p={p} />
-          ))}
+        <motion.div initial="hidden" whileInView="show" viewport={{ once: true }} className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          {featured.map((property) => <PropertyCard key={property.id} p={property} />)}
         </motion.div>
       </div>
     </section>

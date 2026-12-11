@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { ArrowLeft, MessageCircle } from "lucide-react";
 import { WHATSAPP_NUMBER } from "./config";
+import { api } from "./api";
 import { motion, useScroll, useSpring } from "framer-motion";
 
 import Navbar from "./components/Navbar";
@@ -134,7 +135,30 @@ function HomePage() {
 }
 
 function ProtectedRoute({ children }) {
-  return localStorage.getItem("access") ? children : <Navigate to="/login" replace />;
+  const [verified, setVerified] = useState(false);
+  const [valid, setValid] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    let active = true;
+    if (!localStorage.getItem("access")) {
+      setVerified(true);
+      setValid(false);
+      return undefined;
+    }
+    api.get("/me/")
+      .then(() => { if (active) setValid(true); })
+      .catch(() => {
+        localStorage.removeItem("access");
+        localStorage.removeItem("zara-homes-user");
+        if (active) setValid(false);
+      })
+      .finally(() => { if (active) setVerified(true); });
+    return () => { active = false; };
+  }, []);
+
+  if (!verified) return <div className="grid min-h-screen place-items-center bg-[#f7f9fc] text-sm text-slate-500 dark:bg-[#0d1926] dark:text-slate-300">Checking your session…</div>;
+  return valid ? children : <Navigate to="/login" replace state={{ next: location.pathname }} />;
 }
 
 export default function App() {
@@ -144,6 +168,12 @@ export default function App() {
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem("zara-homes-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    const syncTheme = () => setTheme(localStorage.getItem("zara-homes-theme") || "light");
+    window.addEventListener("zara-theme-change", syncTheme);
+    return () => window.removeEventListener("zara-theme-change", syncTheme);
+  }, []);
 
   const toggleTheme = () => setTheme((current) => current === "light" ? "dark" : "light");
   const publicPage = (page) => <PublicLayout theme={theme} toggleTheme={toggleTheme}>{page}</PublicLayout>;
