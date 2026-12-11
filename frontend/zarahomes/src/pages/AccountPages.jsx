@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 
 import {
@@ -28,8 +28,7 @@ import {
 } from "lucide-react";
 
 import { toast } from "sonner";
-import { properties } from "../data";
-import { login as loginUser, register as registerUser, logout as logoutUser } from "../service";
+import { login as loginUser, register as registerUser, logout as logoutUser, getBookings, initiatePayment, refreshPaymentStatus, updateProfile } from "../service";
 
 
 const PENDING_BOOKING_KEY = "zara-homes-pending-booking";
@@ -148,7 +147,7 @@ export function Login() {
           const d = new FormData(e.currentTarget);
 
           try {
-            await loginUser(d.get("username"), d.get("password"));
+            await loginUser(d.get("email"), d.get("password"));
             toast.success("You are signed in.");
             const destination = getPostAuthDestination(location);
             navigate(destination.path, {
@@ -158,7 +157,7 @@ export function Login() {
           } catch (error) {
             const message = error.response?.data?.detail
               || error.response?.data?.non_field_errors?.[0]
-              || "Could not sign in. Check your username and password.";
+              || "Could not sign in. Check your email and password.";
             toast.error(message);
           }
         }}
@@ -166,13 +165,14 @@ export function Login() {
       >
 
         <label className="block text-sm font-semibold dark:text-white">
-          Username
+          Email address
 
           <input
             required
-            name="username"
-            autoComplete="username"
-            placeholder="Enter your username"
+            type="email"
+            name="email"
+            autoComplete="email"
+            placeholder="you@example.com"
             className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3.5 font-normal dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
         </label>
@@ -251,7 +251,6 @@ export function Register() {
 
           try {
             await registerUser({
-              username: d.get("username"),
               email: d.get("email"),
               password: d.get("password"),
               full_name: d.get("name"),
@@ -280,18 +279,6 @@ export function Register() {
             required
             name="name"
             placeholder="Your full name"
-            className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 font-normal dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-        </label>
-
-        <label className="text-sm font-semibold dark:text-white">
-          Username
-
-          <input
-            required
-            name="username"
-            autoComplete="username"
-            placeholder="Choose a username"
             className="mt-2 w-full rounded-xl border border-slate-200 bg-white px-4 py-3 font-normal dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
         </label>
@@ -374,7 +361,7 @@ export function ForgotPassword() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          toast.success("Reset request shown in demo. Email delivery will be connected to Django.");
+          toast.error("Password reset is not yet available from the connected backend. Please contact Zara Homes for assistance.");
         }}
         className="mt-8 space-y-5"
       >
@@ -432,15 +419,24 @@ function getAccountUser() {
   }
 }
 
-function getUserBookings() {
-  try {
-    const allBookings = JSON.parse(
-      localStorage.getItem("zara-homes-booking-requests") || "[]"
-    );
-    return allBookings.filter((booking) => booking.userKey === getUserKey());
-  } catch {
-    return [];
-  }
+function mapBooking(booking) {
+  const room = booking.room_details || (booking.room && typeof booking.room === "object" ? booking.room : {});
+  const paid = String(booking.payment_status || "pending").toLowerCase() === "paid";
+  return {
+    ...booking,
+    ref: `ZH-${booking.id}`,
+    propertyId: typeof booking.room === "number" ? booking.room : room.id,
+    property: room.name || `Room ${typeof booking.room === "number" ? booking.room : room.id || ""}`,
+    currency: room.currency === "KSH" ? "KES" : (room.currency || "KES"),
+    image: room.images?.[0]?.image || room.image || "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=800&q=80",
+    checkIn: booking.check_in,
+    checkOut: booking.check_out,
+    amount: Number(booking.total_price || 0),
+    paymentStatus: paid ? "Paid" : booking.payment_status || "Pending",
+    status: booking.check_out < new Date().toISOString().slice(0, 10) ? "Completed" : "Confirmed",
+    createdAt: booking.created_at,
+    guests: booking.guests || 1,
+  };
 }
 
 function BookingEmptyState({ history }) {
@@ -628,356 +624,114 @@ function formatBookingDate(value) {
 
 function BookingCard({ b }) {
   const [showPayment, setShowPayment] = useState(false);
-  const [phone, setPhone] = useState(b.paymentPhone || "");
-  const navigate = useNavigate();
-  const paid = b.paymentStatus === "Paid";
-  const paymentPending = ["Pending", "Not started", "Payment requested", "Pending verification"].includes(b.paymentStatus);
+  const [phone, setPhone] = useState("0743651359");
+  const [paying, setPaying] = useState(false);
+  const [checkoutId, setCheckoutId] = useState("");
+  const [paymentState, setPaymentState] = useState(String(b.paymentStatus || "pending").toLowerCase());
+  const paid = paymentState === "paid" || paymentState === "completed";
 
-  function savePaymentRequest(event) {
+  async function startPayment(event) {
     event.preventDefault();
-    const normalizedPhone = phone.replace(/[\s-]/g, "");
-    if (!/^0?7\d{8}$/.test(normalizedPhone) && !/^2547\d{8}$/.test(normalizedPhone)) {
+    if (!/^0[17]\d{8}$/.test(phone) && !/^254[17]\d{8}$/.test(phone)) {
       toast.error("Enter a valid Kenyan M-Pesa number.");
       return;
     }
-
-    const all = JSON.parse(localStorage.getItem("zara-homes-booking-requests") || "[]");
-    const updated = all.map((item) => item.ref === b.ref
-      ? { ...item, paymentPhone: normalizedPhone, paymentStatus: "Pending verification", paymentRequestedAt: new Date().toISOString() }
-      : item
-    );
-    localStorage.setItem("zara-homes-booking-requests", JSON.stringify(updated));
-    setShowPayment(false);
-    toast.info("Payment request saved. The M-Pesa STK prompt will be sent when the payment endpoint is connected.");
-    window.location.reload();
-  }
-
-  function editBooking() {
-    const matchingProperty = properties.find((property) =>
-      property.id === b.propertyId || property.name === b.property
-    );
-    if (!matchingProperty) {
-      toast.error("The original property could not be matched. Use Change property to select a stay.");
-      return;
+    setPaying(true);
+    try {
+      const result = await initiatePayment(b.id, phone);
+      setCheckoutId(result.checkout_request_id);
+      setPaymentState("pending");
+      toast.info("M-Pesa prompt sent. Enter your PIN on your phone.");
+      setShowPayment(false);
+    } catch (error) {
+      toast.error(error.response?.data?.error || "Could not start M-Pesa payment.");
+    } finally {
+      setPaying(false);
     }
-    navigate(`/properties/${matchingProperty.id}?editBooking=${encodeURIComponent(b.ref)}`);
   }
+
+  useEffect(() => {
+    if (!checkoutId || paid) return undefined;
+    let attempts = 0;
+    const timer = window.setInterval(async () => {
+      attempts += 1;
+      try {
+        const status = await refreshPaymentStatus(checkoutId);
+        const value = String(status.status || "pending").toLowerCase();
+        setPaymentState(value);
+        if (["completed", "paid"].includes(value)) {
+          toast.success("Payment confirmed by Zara Homes.");
+          window.clearInterval(timer);
+        } else if (["failed", "canceled"].includes(value)) {
+          toast.error(`Payment ${value}. You can try again.`);
+          window.clearInterval(timer);
+        }
+      } catch { /* Keep waiting while the server processes the callback. */ }
+      if (attempts >= 24) window.clearInterval(timer);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [checkoutId, paid]);
+
+  const paymentLabel = paid ? "Paid" : paymentState === "failed" ? "Failed" : paymentState === "canceled" ? "Cancelled" : "Pending";
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#14283b]">
+    <article className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#14283b]">
       <div className="flex flex-col gap-4 sm:flex-row">
-        <img
-          src={b.image}
-          alt={b.property || "Booked property"}
-          className="h-44 w-full rounded-xl object-cover sm:h-36 sm:w-44"
-        />
-
+        <img src={b.image} alt={b.property} className="h-44 w-full rounded-xl object-cover sm:h-36 sm:w-44" />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-slate-500">{b.ref}</span>
-            <span className={`rounded-full px-3 py-1 text-xs font-bold ${
-              b.status === "Completed" ? "bg-emerald-50 text-emerald-700" :
-              b.status === "Cancelled" ? "bg-rose-50 text-rose-700" :
-              "bg-amber-50 text-amber-700"
-            }`}>{b.status || "Request saved"}</span>
-          </div>
-
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-slate-500">{b.ref}</span><span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{b.status}</span></div>
           <h3 className="mt-2 font-heading text-lg font-bold text-ink dark:text-white">{b.property}</h3>
-          <p className="mt-1 flex items-center gap-1.5 text-xs text-slate-500">
-            <MapPin size={13} /> {b.location || "Kenya"}
-          </p>
-          <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
-            <CalendarDays size={15} />
-            {b.dates || `${formatBookingDate(b.checkIn)} – ${formatBookingDate(b.checkOut)}`}
-          </p>
-          <p className="mt-2 text-sm font-bold text-brand dark:text-blue-300">
-            KES {Number(b.amount || 0).toLocaleString("en-KE")}
-          </p>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              paid ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
-            }`}>
-              Payment: {b.paymentStatus || "Not started"}
-            </span>
-            {paid && b.paymentReference && (
-              <span className="text-xs text-slate-500">Receipt: {b.paymentReference}</span>
-            )}
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            {b.status !== "Completed" && b.status !== "Cancelled" && (
-              <>
-              <button type="button" onClick={editBooking}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:border-brand hover:text-brand dark:border-slate-700 dark:text-slate-200">
-                <Pencil size={14} /> Edit dates
-              </button>
-              <Link to={`/properties?editBooking=${encodeURIComponent(b.ref)}`}
-                className="inline-flex items-center gap-2 rounded-full border border-slate-200 px-4 py-2 text-xs font-bold text-slate-700 hover:border-brand hover:text-brand dark:border-slate-700 dark:text-slate-200">
-                <House size={14} /> Change property
-              </Link>
-              </>
-            )}
-            {!paid && b.status !== "Cancelled" && (
-              <button type="button" onClick={() => setShowPayment((value) => !value)}
-                className="inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-bold text-white hover:bg-brand-mid">
-                <CreditCard size={14} /> Continue payment
-              </button>
-            )}
-          </div>
-
-          {showPayment && (
-            <form onSubmit={savePaymentRequest} className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 dark:border-slate-700 dark:bg-slate-900">
-              <h4 className="text-sm font-bold text-ink dark:text-white">Continue with M-Pesa</h4>
-              <p className="mt-1 text-xs leading-5 text-slate-600 dark:text-slate-400">
-                Enter the phone number you want to use. This saves your payment request; an actual STK push and payment verification require the backend payment endpoint.
-              </p>
-              <label className="mt-3 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                M-Pesa phone number
-                <span className="mt-1 flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 dark:border-slate-700 dark:bg-[#14283b]">
-                  <Phone size={15} className="text-slate-400" />
-                  <input value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="07XXXXXXXX" className="w-full bg-transparent py-2.5 text-sm outline-none" required />
-                </span>
-              </label>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button type="submit" className="rounded-full bg-brand px-4 py-2 text-xs font-bold text-white">Save payment request</button>
-                <button type="button" onClick={() => setShowPayment(false)} className="rounded-full border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">Cancel</button>
-              </div>
-            </form>
-          )}
-
-          <div className="mt-3 grid gap-1 text-xs text-slate-500 sm:grid-cols-2">
-            <span>Booked on: {b.createdAt ? new Date(b.createdAt).toLocaleString("en-KE") : "Date unavailable"}</span>
-            <span>Guests: {b.guests || 1}</span>
-          </div>
+          <p className="mt-2 flex items-center gap-2 text-sm text-slate-500"><CalendarDays size={15} />{formatBookingDate(b.checkIn)} – {formatBookingDate(b.checkOut)}</p>
+          <p className="mt-2 text-sm font-bold text-brand dark:text-blue-300">{b.currency || "KES"} {Number(b.amount || 0).toLocaleString("en-KE")}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2"><span className={`rounded-full px-3 py-1 text-xs font-semibold ${paid ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>Payment: {paymentLabel}</span>{checkoutId && <span className="text-xs text-slate-500">Checking payment confirmation…</span>}</div>
+          {!paid && <button type="button" onClick={() => setShowPayment((value) => !value)} className="mt-4 rounded-full bg-brand px-4 py-2.5 text-xs font-bold text-white"><CreditCard size={14} className="mr-1 inline" /> Pay with M-Pesa</button>}
+          {showPayment && <form onSubmit={startPayment} className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 dark:border-slate-700 dark:bg-slate-900"><label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">M-Pesa phone number<input value={phone} onChange={(event) => setPhone(event.target.value)} className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-3 text-sm text-slate-900 dark:border-slate-700" placeholder="0743651359" required /></label><div className="mt-3 flex gap-2"><button disabled={paying} className="rounded-full bg-brand px-4 py-2 text-xs font-bold text-white disabled:opacity-60">{paying ? "Sending prompt…" : "Send STK prompt"}</button><button type="button" onClick={() => setShowPayment(false)} className="rounded-full border px-4 py-2 text-xs dark:border-slate-600 dark:text-white">Cancel</button></div></form>}
+          <p className="mt-3 text-xs text-slate-500">Booked on: {b.createdAt ? new Date(b.createdAt).toLocaleDateString("en-KE") : "Date unavailable"}</p>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
 export function Dashboard() {
-  const u = getAccountUser();
-  const displayName = String(u.full_name || u.name || u.username || "Guest");
-  const userBookings = getUserBookings();
-  const upcomingBookings = userBookings.filter(
-    (booking) => booking.status !== "Completed" && booking.status !== "Cancelled"
-  );
-  const completedBookings = userBookings.filter(
-    (booking) => booking.status === "Completed"
-  );
-
-  return (
-    <SideLayout>
-      <Title
-        title={`Welcome back, ${displayName.split(" ")[0] || "Guest"}`}
-        copy="Here's an overview of your stays and account activity."
-      />
-
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {[
-          ["Total bookings", userBookings.length, CalendarDays],
-          ["Upcoming stays", upcomingBookings.length, Clock3],
-          ["Completed stays", completedBookings.length, CheckCircle2],
-        ].map(([title, count, Icon]) => (
-          <div
-            key={title}
-            className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#14283b]"
-          >
-            <Icon className="text-brand dark:text-blue-300" />
-            <p className="mt-4 font-heading text-3xl font-extrabold text-ink dark:text-white">
-              {String(count).padStart(2, "0")}
-            </p>
-            <p className="mt-1 text-sm text-slate-500">{title}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-heading text-lg font-bold text-ink dark:text-white">
-          Recent bookings
-        </h2>
-        <Link
-          to="/dashboard/bookings"
-          className="text-sm font-bold text-brand dark:text-blue-300"
-        >
-          View all
-        </Link>
-      </div>
-
-      <div className="mt-4 space-y-4">
-        {userBookings.length ? (
-          userBookings.slice(0, 3).map((booking) => (
-            <BookingCard key={booking.ref} b={booking} />
-          ))
-        ) : (
-          <BookingEmptyState history={false} />
-        )}
-      </div>
-
-      <div className="mt-8 rounded-2xl bg-brand p-5 text-white sm:p-6">
-        <p className="text-xs font-bold uppercase tracking-widest text-blue-200">
-          READY FOR ANOTHER GETAWAY?
-        </p>
-        <h2 className="mt-2 font-heading text-xl font-bold sm:text-2xl">
-          Find your next favourite place.
-        </h2>
-        <Link
-          to="/properties"
-          className="mt-4 inline-flex rounded-full bg-white px-5 py-3 text-sm font-bold text-brand"
-        >
-          Explore houses →
-        </Link>
-      </div>
-
-      <p className="mt-5 text-xs leading-5 text-slate-500">
-        These booking requests are currently stored on this device. Server-verified booking history will be available when the Django booking endpoint is connected.
-      </p>
-    </SideLayout>
-  );
+  const user = getAccountUser();
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    getBookings().then((items) => setBookings(items.map(mapBooking))).catch(() => setError("Your bookings could not be loaded. Please try again." )).finally(() => setLoading(false));
+  }, []);
+  const upcoming = bookings.filter((booking) => booking.checkOut >= new Date().toISOString().slice(0, 10));
+  const history = bookings.filter((booking) => booking.checkOut < new Date().toISOString().slice(0, 10));
+  return <SideLayout>
+    <Title title={`Welcome back, ${(user.full_name || user.email || "Guest").split(" ")[0]}`} copy="Your reservations and payment activity, straight from your Zara Homes account." />
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">{[["Total bookings", bookings.length, CalendarDays],["Upcoming stays", upcoming.length, Clock3],["Past stays", history.length, History]].map(([label, count, Icon]) => <div key={label} className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#14283b]"><Icon className="text-brand dark:text-blue-300" /><p className="mt-4 font-heading text-3xl font-extrabold text-ink dark:text-white">{String(count).padStart(2,"0")}</p><p className="mt-1 text-sm text-slate-500">{label}</p></div>)}</div>
+    <div className="mt-8 flex flex-wrap items-center justify-between gap-3"><h2 className="font-heading text-lg font-bold text-ink dark:text-white">Recent bookings</h2><Link to="/dashboard/bookings" className="text-sm font-bold text-brand dark:text-blue-300">View all</Link></div>
+    {loading && <p className="py-10 text-sm text-slate-500">Loading your bookings…</p>}{error && <p role="alert" className="mt-4 rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}
+    {!loading && !error && <div className="mt-4 space-y-4">{bookings.slice(0,3).map((booking) => <BookingCard key={booking.id} b={booking} />)}{!bookings.length && <BookingEmptyState history={false} />}</div>}
+    <div className="mt-8 rounded-2xl bg-brand p-5 text-white sm:p-6"><p className="text-xs font-bold uppercase tracking-widest text-blue-200">READY FOR ANOTHER GETAWAY?</p><h2 className="mt-2 font-heading text-xl font-bold sm:text-2xl">Find your next favourite place.</h2><Link to="/properties" className="mt-4 inline-flex rounded-full bg-white px-5 py-3 text-sm font-bold text-brand">Explore houses →</Link></div>
+  </SideLayout>;
 }
 
 export function BookingList({ history = false }) {
-  const allBookings = getUserBookings();
-  const list = history
-    ? allBookings.filter((booking) => booking.status === "Completed" || booking.status === "Cancelled" || (booking.checkOut && booking.checkOut < new Date().toISOString().slice(0, 10)))
-    : allBookings.filter((booking) => booking.status !== "Completed" && booking.status !== "Cancelled" && (!booking.checkOut || booking.checkOut >= new Date().toISOString().slice(0, 10)));
-
-  return (
-    <SideLayout>
-      <Title
-        title={history ? "Booking history" : "My bookings"}
-        copy={
-          history
-            ? "Review previous stays, booking dates, property locations and payment records."
-            : "Review your saved booking requests and upcoming reservations."
-        }
-      />
-
-      {list.length ? (
-        <div className="space-y-4">
-          {list.map((booking) => (
-            <BookingCard key={booking.ref} b={booking} />
-          ))}
-        </div>
-      ) : (
-        <BookingEmptyState history={history} />
-      )}
-
-      <p className="mt-5 text-xs leading-5 text-slate-500">
-        Booking records currently come from this browser. Payment status is not verified by the server until the Django booking and payment endpoints are connected.
-      </p>
-    </SideLayout>
-  );
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => { getBookings().then((items) => setBookings(items.map(mapBooking))).catch(() => setError("Booking history could not be loaded from the server.")).finally(() => setLoading(false)); }, []);
+  const today = new Date().toISOString().slice(0,10);
+  const list = bookings.filter((booking) => history ? booking.checkOut < today : booking.checkOut >= today);
+  return <SideLayout><Title title={history ? "Booking history" : "My bookings"} copy={history ? "Your previous stays and their payment records." : "Your upcoming reservations and payment status."} />{loading && <p className="py-10 text-sm text-slate-500">Loading bookings…</p>}{error && <p role="alert" className="rounded-xl bg-rose-50 p-4 text-sm text-rose-700">{error}</p>}{!loading && !error && (list.length ? <div className="space-y-4">{list.map((booking) => <BookingCard key={booking.id} b={booking} />)}</div> : <BookingEmptyState history={history} />)}</SideLayout>;
 }
 
 export function Saved() {
-  return (
-    <SideLayout>
-
-      <Title
-        title="Saved properties"
-        copy="Keep your favourite stays together while you plan."
-      />
-
-      <div className="grid gap-5 sm:grid-cols-2">
-        {properties.slice(0, 2).map((p) => (
-          <div
-            key={p.id}
-            className="overflow-hidden rounded-2xl bg-white dark:bg-[#14283b]"
-          >
-            <img
-              src={p.image}
-              alt={p.name}
-              className="h-48 w-full object-cover"
-            />
-
-            <div className="p-4">
-              <h3 className="font-bold dark:text-white">
-                {p.name}
-              </h3>
-
-              <Link
-                to={`/properties/${p.id}`}
-                className="mt-3 inline-block text-sm font-bold text-brand dark:text-blue-300"
-              >
-                View property
-              </Link>
-            </div>
-          </div>
-        ))}
-      </div>
-
-    </SideLayout>
-  );
+  return <SideLayout><Title title="Saved properties" copy="Your saved stays will appear here when the favourites feature is enabled." /><div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-12 text-center dark:border-slate-700 dark:bg-[#14283b]"><Heart className="mx-auto text-slate-400" size={30} /><h3 className="mt-4 font-heading text-lg font-bold text-ink dark:text-white">No saved stays yet</h3><p className="mt-2 text-sm text-slate-500">Browse the property catalogue to discover your next stay.</p><Link to="/properties" className="mt-5 inline-flex rounded-full bg-brand px-5 py-3 text-sm font-bold text-white">Explore houses</Link></div></SideLayout>;
 }
-
 
 export function Profile() {
-  const u = getAccountUser();
-
-  return (
-    <SideLayout>
-
-      <Title
-        title="My profile"
-        copy="Review and update your personal account details."
-      />
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-
-          const d = new FormData(e.currentTarget);
-
-          localStorage.setItem(
-            "zara-homes-user",
-            JSON.stringify({
-              name: d.get("name"),
-              email: d.get("email"),
-              phone: d.get("phone"),
-            })
-          );
-
-          toast.success("Profile updated in demo mode.");
-        }}
-        className="max-w-2xl space-y-5 rounded-2xl bg-white p-6 dark:bg-[#14283b]"
-      >
-
-        {[
-          ["Full name", "name", u.full_name || u.name],
-          ["Email address", "email", u.email],
-          ["Phone number", "phone", u.phone || ""],
-        ].map(([t, n, v]) => (
-          <label
-            key={n}
-            className="block text-sm font-semibold dark:text-white"
-          >
-            {t}
-
-            <input
-              name={n}
-              defaultValue={v}
-              required={n !== "phone"}
-              type={n === "email" ? "email" : "text"}
-              className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-4 py-3 font-normal dark:border-slate-700"
-            />
-          </label>
-        ))}
-
-        <button
-          type="submit"
-          className="rounded-full bg-brand px-6 py-3 text-sm font-bold text-white"
-        >
-          Save changes
-        </button>
-
-      </form>
-
-    </SideLayout>
-  );
+  const user = getAccountUser();
+  const [saving, setSaving] = useState(false);
+  return <SideLayout><Title title="My profile" copy="Update the personal details linked to your Zara Homes account." /><form onSubmit={async (event) => { event.preventDefault(); const form = new FormData(event.currentTarget); setSaving(true); try { const updated = await updateProfile({ full_name: form.get("name"), email: form.get("email") }); toast.success("Profile updated."); window.location.reload(); } catch (error) { toast.error(error.response?.data?.email?.[0] || error.response?.data?.email || "Could not update your profile."); } finally { setSaving(false); } }} className="max-w-2xl space-y-5 rounded-2xl bg-white p-6 dark:bg-[#14283b]"><label className="block text-sm font-semibold dark:text-white">Full name<input name="name" defaultValue={user.full_name || ""} required className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-4 py-3 font-normal dark:border-slate-700" /></label><label className="block text-sm font-semibold dark:text-white">Email address<input name="email" type="email" defaultValue={user.email || ""} required className="mt-2 w-full rounded-xl border border-slate-200 bg-transparent px-4 py-3 font-normal dark:border-slate-700" /></label><button disabled={saving} className="rounded-full bg-brand px-6 py-3 text-sm font-bold text-white disabled:opacity-60">{saving ? "Saving…" : "Save changes"}</button></form></SideLayout>;
 }
-
 
 export function Settings() {
   const [notice, setNotice] = useState(true);
@@ -991,6 +745,11 @@ export function Settings() {
       />
 
       <div className="max-w-2xl space-y-4">
+
+        <div className="flex items-center justify-between rounded-2xl bg-white p-6 dark:bg-[#14283b]">
+          <div><h3 className="font-bold dark:text-white">Appearance</h3><p className="text-sm text-slate-500">Switch between light and dark mode.</p></div>
+          <button type="button" onClick={() => { const dark = !document.documentElement.classList.contains("dark"); document.documentElement.classList.toggle("dark", dark); localStorage.setItem("zara-homes-theme", dark ? "dark" : "light"); window.dispatchEvent(new Event("zara-theme-change")); }} className="rounded-full border border-slate-200 px-4 py-2 text-sm font-semibold dark:border-slate-600 dark:text-white">Toggle theme</button>
+        </div>
 
         <div className="rounded-2xl bg-white p-6 dark:bg-[#14283b]">
           <LockKeyhole className="text-brand" />
